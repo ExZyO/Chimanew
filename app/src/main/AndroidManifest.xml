@@ -521,6 +521,12 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <provider
+            android:name="eu.kanade.tachiyomi.data.bridge.OmniTrackBridgeProvider"
+            android:authorities="${applicationId}.omnitrack.bridge"
+            android:enabled="true"
+            android:exported="true" />
+
         <meta-data
             android:name="android.webkit.WebView.EnableSafeBrowsing"
             android:value="false" />

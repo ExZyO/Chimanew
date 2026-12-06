@@ -1089,6 +1089,26 @@ class ReaderViewModel @JvmOverloads constructor(
         // SY <--
 
         updateTrackChapterRead(readerChapter)
+        runCatching {
+            val activeManga = manga
+            if (activeManga != null) {
+                val appContext = Injekt.get<Application>()
+                val tracks = runCatching {
+                    Injekt.get<tachiyomi.domain.track.interactor.GetTracks>().await(activeManga.id)
+                }.getOrDefault(emptyList())
+                val malId = tracks.firstOrNull { it.trackerId == 1L && it.remoteId > 0L }?.remoteId ?: 0L
+                val anilistId = tracks.firstOrNull { it.trackerId == 2L && it.remoteId > 0L }?.remoteId ?: 0L
+                val broadcast = android.content.Intent("app.chimanew.ACTION_OMNITRACK_PROGRESS").apply {
+                    putExtra("manga_id", activeManga.id)
+                    putExtra("title", activeManga.title)
+                    putExtra("chapter_number", readerChapter.chapter.chapter_number.toDouble())
+                    putExtra("total_chapters", unfilteredChapterList.size)
+                    if (malId > 0L) putExtra("mal_id", malId)
+                    if (anilistId > 0L) putExtra("anilist_id", anilistId)
+                }
+                appContext.sendBroadcast(broadcast)
+            }
+        }
         deleteChapterIfNeeded(readerChapter)
 
         val markDuplicateAsRead = libraryPreferences.markDuplicateReadChapterAsRead().get()

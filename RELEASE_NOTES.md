@@ -1,7 +1,10 @@
-# What's New in Chimanew v2.6.85
+## Chimanew v2.6.86
 
-### Details Page Distinct Chapter Deduplication
-* **Multi-Scanlator Accurate Chapter Counts**: Applied the badge distinct chapter count algorithm to the Details screen header in both portrait and landscape orientations. Instead of displaying the inflated sum across all scanlators and merged sources, the header now accurately counts distinct chapter numbers and recognized bonus items.
+### What's New (User-Friendly)
+- **Direct OmniTrack Live Bridge:** Tapping **"Read in Chimanew"** from OmniTrack now opens your exact manga straight inside your Chimanew Library instead of jumping to global search.
+- **Instant Progress Sync with OmniTrack:** Finishing a chapter in Chimanew automatically shares your latest reading progress, categories, and linked tracker IDs with OmniTrack on the same device without needing manual backup exports.
 
-### Migration State Serialization Crash Fix
-* **BadParcelableException Resolution**: Marked `matchOverride` in `MigrationListScreen` and `AnimeMigrationListScreen` as transient with a lazy backing property, eliminating the `NotSerializableException: androidx.compose.runtime.ParcelableSnapshotMutableState` crash when the app is backgrounded during migration.
+### Technical Details
+- Added read-only `eu.kanade.tachiyomi.data.bridge.OmniTrackBridgeProvider` (`ContentProvider`) registered at `${applicationId}.omnitrack.bridge` in `AndroidManifest.xml`, serving `/library` with `manga_id`, `source_id`, `source_name`, `title`, `cover_url`, `highest_chapter_read`, `total_chapters`, `categories`, and tracker IDs (`mal_id`, `anilist_id`, `mangaupdates_id`, `bangumi_id`, `kitsu_id`, `simkl_id`, `comick_id`).
+- Added live `app.chimanew.ACTION_OMNITRACK_PROGRESS` broadcast emission in `ReaderViewModel.updateChapterProgressOnComplete` when a chapter finishes reading.
+- Bumped `versionCode` to `20686` and `versionName` to `2.6.86`.
