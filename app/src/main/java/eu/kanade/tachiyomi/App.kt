@@ -123,6 +123,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     private val disableIncognitoReceiver = DisableIncognitoReceiver()
 
     @SuppressLint("LaunchActivityFromNotification")
+    private val incognitoIcon by lazy { BitmapFactory.decodeResource(resources, R.drawable.chimahon) }
+
     override fun onCreate() {
         super<Application>.onCreate()
 
@@ -202,7 +204,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                         setContentText(stringResource(MR.strings.notification_incognito_text))
                         setSmallIcon(R.drawable.ic_glasses_with_hat_24dp)
                         setColor(ContextCompat.getColor(applicationContext, R.color.ic_launcher))
-                        setLargeIcon(BitmapFactory.decodeResource(applicationContext.resources, R.drawable.chimahon))
+                        setLargeIcon(incognitoIcon)
                         setOngoing(true)
 
                         val pendingIntent = PendingIntent.getBroadcast(
@@ -322,8 +324,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // KMK <--
 
             // EaZy Nuvio+ / Chimanew: Boosted parallelism for multi-core hardware decoding & fast image fetching
-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
+            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(16))
+            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(6))
         }
             .build()
     }
