@@ -229,12 +229,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         setAppCompatDelegateThemeMode(Injekt.get<UiPreferences>().themeMode().get())
 
-        // KMK -->
-        MangaCoverMetadata.load()
-        // KMK <--
-
-        WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
-        eu.kanade.tachiyomi.glance.ChimahonWidgetManager.start(this)
+        // Deferred off main thread: not needed for first frame
+        scope.launch(Dispatchers.IO) {
+            MangaCoverMetadata.load()
+            WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
+            eu.kanade.tachiyomi.glance.ChimahonWidgetManager.start(this@App)
+        }
 
         if (!WorkManager.isInitialized()) {
             WorkManager.initialize(this, Configuration.Builder().build())
@@ -243,11 +243,13 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         initializeMigrator()
         
         // Chimahon -->
-        chimahon.novel.data.NovelMigration.migrateOldBooks(this)
         // Public local-novels root (manga <base>/local/ mirror); readers resolve it.
         BookStorage.localBooksRoot = LocalNovelFiles.publicRoot(this)
         val dictionariesDir = File(getExternalFilesDir(null), "dictionaries")
-        chimahon.DictionaryRepository.migrateFlatDictionaries(dictionariesDir)
+        scope.launch(Dispatchers.IO) {
+            chimahon.novel.data.NovelMigration.migrateOldBooks(this@App)
+            chimahon.DictionaryRepository.migrateFlatDictionaries(dictionariesDir)
+        }
         // One-time, off the main thread: record the kinds of entries each dictionary serves and drop
         // the duplicate folder copies older builds made. It writes a marker and never runs again.
         scope.launch(Dispatchers.IO) {
@@ -302,13 +304,13 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             diskCache(
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizePercent(0.05)
+                    .maxSizeBytes(350L * 1024 * 1024)
                     .build(),
             )
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context)
+                    .maxSizePercent(context, 0.28)
                     .build(),
             )
 
@@ -319,8 +321,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // KMK <--
 
             // EaZy Nuvio+ / Chimanew: Boosted parallelism for multi-core hardware decoding & fast image fetching
-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(16))
-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(6))
+            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
+            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
         }
             .build()
     }
