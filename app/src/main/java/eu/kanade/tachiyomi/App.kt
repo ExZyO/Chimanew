@@ -305,7 +305,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             diskCache(
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(350L * 1024 * 1024)
+                    .maxSizeBytes(basePreferences.imageDiskCacheMb().get().toLong() * 1024 * 1024)
                     .build(),
             )
 
