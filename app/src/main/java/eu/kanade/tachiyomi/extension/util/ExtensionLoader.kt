@@ -22,6 +22,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -167,16 +169,14 @@ internal object ExtensionLoader {
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
             ?: emptySequence()
 
-        val extPkgs = (sharedExtPkgs + privateExtPkgs)
-            // Remove duplicates. Shared takes priority than private by default
+        // Materialise once: sequence re-execution re-parsed every private APK per shared pkg
+        val privateList = privateExtPkgs.toList()
+        val privateByPkg = privateList.associateBy { it.packageInfo.packageName }
+        val extPkgs = (sharedExtPkgs.toList() + privateList)
             .distinctBy { it.packageInfo.packageName }
-            // Compare version number
             .mapNotNull { sharedPkg ->
-                val privatePkg = privateExtPkgs
-                    .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
-                selectExtensionPackage(sharedPkg, privatePkg)
+                selectExtensionPackage(sharedPkg, privateByPkg[sharedPkg.packageInfo.packageName])
             }
-            .toList()
 
         if (extPkgs.isEmpty()) return emptyList()
 
@@ -185,8 +185,10 @@ internal object ExtensionLoader {
             // KMK -->
             val extStores = getExtensionStores.get()
             // KMK <--
+            val loadSemaphore = Semaphore(4)
             val deferred = extPkgs.map {
                 async {
+                  loadSemaphore.withPermit {
                     loadExtension(
                         context,
                         it,
@@ -194,6 +196,7 @@ internal object ExtensionLoader {
                         extStores,
                         // KMK <--
                     )
+                  }
                 }
             }
             deferred.awaitAll()
