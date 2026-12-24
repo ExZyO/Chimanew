@@ -30,6 +30,9 @@ import kotlin.random.Random
 ) {
 
     /* SY --> */ open /* SY <-- */val cookieJar = AndroidCookieJar()
+    private val sharedDispatcher = okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 12 }
+    private val sharedPool = ConnectionPool(30, 5, TimeUnit.MINUTES)
+    private val sharedCache by lazy { Cache(File(context.cacheDir, "network_cache"), 64L * 1024 * 1024) }
 
     // KMK -->
     private val delegatedSourcesEnabled = delegateSourcePreferences.delegateSources().get()
@@ -47,24 +50,14 @@ import kotlin.random.Random
     ): OkHttpClient.Builder = run {
         val builder = OkHttpClient.Builder()
             .cookieJar(cookieJar)
-            .dispatcher(
-                okhttp3.Dispatcher().apply {
-                    maxRequests = 64
-                    maxRequestsPerHost = 20
-                },
-            )
-            .connectionPool(ConnectionPool(30, 5, TimeUnit.MINUTES))
+            .dispatcher(sharedDispatcher)
+            .connectionPool(sharedPool)
             // KMK -->
             .connectTimeout(connectTimeout, TimeUnit.SECONDS)
             .readTimeout(readTimeout, TimeUnit.SECONDS)
             .callTimeout(callTimeout, TimeUnit.SECONDS)
             // KMK <--
-            .cache(
-                Cache(
-                    directory = File(context.cacheDir, "network_cache"),
-                    maxSize = 64L * 1024 * 1024, // 64 MiB (EaZy Nuvio+ / Chimanew: expanded cache for fast chapter & cover retrieval)
-                ),
-            )
+            .cache(sharedCache)
             .addInterceptor(UncaughtExceptionInterceptor())
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
             // EaZy Nuvio+ / Chimanew: Auto-attach required referers for Korean/Chinese CDN assets
