@@ -122,7 +122,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     private val disableIncognitoReceiver = DisableIncognitoReceiver()
 
-    @SuppressLint("LaunchActivityFromNotification")
+    @get:SuppressLint("LaunchActivityFromNotification")
     private val incognitoIcon by lazy { BitmapFactory.decodeResource(resources, R.drawable.chimahon) }
 
     override fun onCreate() {
