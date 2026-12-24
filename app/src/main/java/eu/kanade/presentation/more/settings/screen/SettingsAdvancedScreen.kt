@@ -502,6 +502,12 @@ object SettingsAdvancedScreen : SearchableSettings {
                     enabled = !ImageUtil.HARDWARE_BITMAP_UNSUPPORTED &&
                         GLUtil.DEVICE_TEXTURE_LIMIT > GLUtil.SAFE_TEXTURE_LIMIT,
                 ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = basePreferences.imageDiskCacheMb(),
+                    entries = persistentMapOf(100 to "100 MB", 250 to "250 MB", 350 to "350 MB (default)", 500 to "500 MB", 1000 to "1 GB", 2000 to "2 GB"),
+                    title = "Image disk cache size",
+                    onValueChanged = { context.toast(MR.strings.requires_app_restart); true },
+                ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = basePreferences.alwaysDecodeLongStripWithSSIV(),
                     title = stringResource(MR.strings.pref_always_decode_long_strip_with_ssiv_2),
