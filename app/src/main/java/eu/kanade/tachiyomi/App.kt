@@ -88,6 +88,7 @@ import exh.log.xLogD
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import logcat.AndroidLogcatLogger
 import logcat.LogPriority
@@ -304,7 +305,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             diskCache(
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(350L * 1024 * 1024)
+                    .maxSizeBytes(250L * 1024 * 1024)
                     .build(),
             )
 
@@ -329,7 +330,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     override fun onStart(owner: LifecycleOwner) {
         SecureActivityDelegate.onApplicationStart()
-        ModelUpdateJob.checkOnAppOpen(this)
+        ProcessLifecycleOwner.get().lifecycleScope.launch { delay(3_000); ModelUpdateJob.checkOnAppOpen(this@App) }
 
         if (!ScreenLookupServiceState.isEntryInProgress) {
             val isFirstStart = !everStarted
@@ -347,7 +348,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         }
 
         // AM (DISCORD) -->
-        DiscordRPCService.start(applicationContext)
+        ProcessLifecycleOwner.get().lifecycleScope.launch { delay(3_000); DiscordRPCService.start(applicationContext) }
         // <-- AM (DISCORD)
     }
 
