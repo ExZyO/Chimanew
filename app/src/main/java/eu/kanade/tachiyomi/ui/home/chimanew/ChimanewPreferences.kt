@@ -12,6 +12,33 @@ class ChimanewPreferences(
 
     fun heroStyle() = preferenceStore.getInt("pref_nuvio_hero_style", 0)
 
+    fun heroHeightPreset() = preferenceStore.getString("pref_chimanew_hero_height_preset", "TALL") // COMPACT, STANDARD, TALL
+
+    fun heroBannerBlurLevel() = preferenceStore.getInt("pref_chimanew_hero_banner_blur_level", 0) // 0=Off, 1=Subtle(6dp), 2=Medium(14dp), 3=Heavy(24dp)
+
+    fun heroAutoRotate() = preferenceStore.getBoolean("pref_chimanew_hero_auto_rotate", true)
+
+    fun heroAutoRotateSeconds() = preferenceStore.getInt("pref_chimanew_hero_auto_rotate_seconds", 6)
+
+    fun heroSmartFraming() = preferenceStore.getBoolean("pref_chimanew_hero_smart_framing", true)
+
+    fun detailsBackgroundMode() = preferenceStore.getInt(
+        "pref_chimanew_details_background_mode",
+        0, // 0 = Cinematic Blur, 1 = Ambient Glow, 2 = Solid Theme
+    )
+
+    fun mangaBannerFocalX(mangaId: Long) = preferenceStore.getFloat("pref_chimanew_manga_banner_fx_$mangaId", 0f)
+    fun mangaBannerFocalY(mangaId: Long) = preferenceStore.getFloat("pref_chimanew_manga_banner_fy_$mangaId", 0f)
+    fun mangaBannerZoom(mangaId: Long) = preferenceStore.getFloat("pref_chimanew_manga_banner_zoom_$mangaId", 1f)
+
+    fun animeBannerFocalX(animeId: Long) = preferenceStore.getFloat("pref_chimanew_anime_banner_fx_$animeId", 0f)
+    fun animeBannerFocalY(animeId: Long) = preferenceStore.getFloat("pref_chimanew_anime_banner_fy_$animeId", 0f)
+    fun animeBannerZoom(animeId: Long) = preferenceStore.getFloat("pref_chimanew_anime_banner_zoom_$animeId", 1f)
+
+    fun novelBannerFocalX(novelId: Long) = preferenceStore.getFloat("pref_chimanew_novel_banner_fx_$novelId", 0f)
+    fun novelBannerFocalY(novelId: Long) = preferenceStore.getFloat("pref_chimanew_novel_banner_fy_$novelId", 0f)
+    fun novelBannerZoom(novelId: Long) = preferenceStore.getFloat("pref_chimanew_novel_banner_zoom_$novelId", 1f)
+
     fun heroMetadataLayout() = preferenceStore.getInt("pref_chimanew_hero_metadata_layout", 0)
 
     fun heroDimBanner() = preferenceStore.getBoolean("pref_nuvio_hero_dim_banner", true)

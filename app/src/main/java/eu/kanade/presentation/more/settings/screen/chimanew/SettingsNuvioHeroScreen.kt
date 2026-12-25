@@ -231,6 +231,53 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                 ),
             ),
             Preference.PreferenceGroup(
+                title = "Hero Size, Motion & Auto-Rotate",
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.heroHeightPreset(),
+                        entries = persistentMapOf(
+                            "COMPACT" to "Compact (340dp)",
+                            "STANDARD" to "Standard (412dp)",
+                            "TALL" to "Tall Cinema (472dp)",
+                        ),
+                        title = "Hero Banner Height",
+                        subtitle = "%s",
+                    ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.heroBannerBlurLevel(),
+                        entries = persistentMapOf(
+                            0 to "Off (Crisp)",
+                            1 to "Subtle Blur (6dp)",
+                            2 to "Medium Blur (14dp)",
+                            3 to "Heavy Blur (24dp)",
+                        ),
+                        title = "Wide Hero Banner Blur",
+                        subtitle = "%s",
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = preferences.heroSmartFraming(),
+                        title = "Smart Auto-Framing",
+                        subtitle = "Automatically center wide banners on the main subject when no custom reposition is set",
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = preferences.heroAutoRotate(),
+                        title = "Auto-Rotate Hero Slides",
+                        subtitle = "Automatically cycle featured banners while the hero is visible on screen",
+                    ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.heroAutoRotateSeconds(),
+                        entries = persistentMapOf(
+                            4 to "Every 4 seconds",
+                            6 to "Every 6 seconds",
+                            9 to "Every 9 seconds",
+                            12 to "Every 12 seconds",
+                        ),
+                        title = "Auto-Rotate Interval",
+                        subtitle = "%s",
+                    ),
+                ),
+            ),
+            Preference.PreferenceGroup(
                 title = "Hero Artwork & Fallback Rules",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.SwitchPreference(

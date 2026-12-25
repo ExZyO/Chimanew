@@ -79,6 +79,16 @@ object SettingsNuvioAppearanceScreen : SearchableSettings {
                 title = "Details Backdrop & Header",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.ListPreference(
+                        preference = preferences.detailsBackgroundMode(),
+                        entries = persistentMapOf(
+                            0 to "Cinematic Blur (Full-Screen Blurred Artwork)",
+                            1 to "Ambient Glow (Cover Color Aura)",
+                            2 to "Solid Theme Background",
+                        ),
+                        title = "Details Page Background",
+                        subtitle = "%s",
+                    ),
+                    Preference.PreferenceItem.ListPreference(
                         preference = preferences.detailsBackdropArtwork(),
                         entries = persistentMapOf(
                             0 to "Authentic HD Banner",
@@ -100,6 +110,7 @@ object SettingsNuvioAppearanceScreen : SearchableSettings {
                             0 to stringResource(MR.strings.pref_chimanew_details_page_layout_nuvio),
                             1 to stringResource(MR.strings.pref_chimanew_details_page_layout_stack),
                             2 to stringResource(MR.strings.pref_chimanew_details_page_layout_vignette),
+                            3 to "Centered Cover (No Wide Banner)",
                         ),
                         title = stringResource(MR.strings.pref_chimanew_details_page_layout),
                         subtitle = stringResource(MR.strings.pref_chimanew_details_page_layout_summary),

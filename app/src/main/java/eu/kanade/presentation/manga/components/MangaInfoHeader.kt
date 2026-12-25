@@ -78,6 +78,14 @@ import androidx.compose.runtime.setValue
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.applyBannerFramingZoom
+import eu.kanade.tachiyomi.ui.home.chimanew.components.computeHeroBannerBoundsPx
+import eu.kanade.tachiyomi.ui.home.chimanew.components.featherArtwork
+import eu.kanade.tachiyomi.ui.home.chimanew.components.focusedAlignment
+import eu.kanade.tachiyomi.ui.home.chimanew.components.hasManualBannerFraming
+import eu.kanade.tachiyomi.ui.home.chimanew.components.manualBannerAlignment
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberBackdropFocusState
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberBoundedArtworkRequest
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.home.chimanew.data.UnifiedArtwork
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +123,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Scale
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
@@ -178,10 +187,16 @@ fun MangaInfoBox(
     val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
     val useAnilistArtwork by chimanewPreferences.useAnilistArtworkInDetails().collectAsState()
     val detailsPageLayout by chimanewPreferences.detailsPageLayout().collectAsState()
+    val detailsBackgroundMode by chimanewPreferences.detailsBackgroundMode().collectAsState()
     val detailsBackdropStyle by chimanewPreferences.detailsBackdropStyle().collectAsState()
     val detailsBackdropArtwork by chimanewPreferences.detailsBackdropArtwork().collectAsState()
     val ambientCanvasStyle by chimanewPreferences.ambientCanvasStyle().collectAsState()
+    val heroSmartFraming by chimanewPreferences.heroSmartFraming().collectAsState()
+    val heroBannerBlurLevel by chimanewPreferences.heroBannerBlurLevel().collectAsState()
     val customBannerUrl by chimanewPreferences.mangaCustomBannerUrl(manga.id).collectAsState()
+    val bannerFocalX by chimanewPreferences.mangaBannerFocalX(manga.id).collectAsState()
+    val bannerFocalY by chimanewPreferences.mangaBannerFocalY(manga.id).collectAsState()
+    val bannerZoom by chimanewPreferences.mangaBannerZoom(manga.id).collectAsState()
     val artworkWaterfallOrder by chimanewPreferences.artworkWaterfallOrder().collectAsState()
     val artworkBannerOrder by chimanewPreferences.artworkBannerOrder().collectAsState()
     val artworkCoverOrder by chimanewPreferences.artworkCoverOrder().collectAsState()
@@ -259,7 +274,8 @@ fun MangaInfoBox(
     }
 
     val detailsAllowCoverFallback by chimanewPreferences.detailsAllowCoverFallback().collectAsState()
-    val isBannerDisabled = detailsBackdropArtwork == 3 ||
+    val isBannerDisabled = detailsPageLayout == 3 ||
+        detailsBackdropArtwork == 3 ||
         excludedBanners.contains("ALL") ||
         customBannerUrl.equals("NONE", ignoreCase = true)
 
@@ -333,11 +349,18 @@ fun MangaInfoBox(
         else -> 0.20f
     }
 
-    val backdropBlur = when (activeStyle) {
-        0 -> 0.dp // Cinematic Fade - Crisp
-        1 -> 18.dp // Soft Atmospheric Blur
-        2 -> 0.dp // Full Opacity - Crisp
+    val backdropBlur = when {
+        activeStyle == 1 -> 18.dp // Soft Atmospheric Blur
+        heroBannerBlurLevel == 1 -> 6.dp
+        heroBannerBlurLevel == 2 -> 14.dp
+        heroBannerBlurLevel == 3 -> 24.dp
         else -> 0.dp
+    }
+    val isTransparentCanvas = detailsBackgroundMode == 0 || detailsBackgroundMode == 1
+    val useManualFraming = hasManualBannerFraming(bannerFocalX, bannerFocalY, bannerZoom)
+    val bannerContext = LocalContext.current
+    val (detailsBannerW, detailsBannerH) = remember(bannerContext) {
+        computeHeroBannerBoundsPx(bannerContext, 380)
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -360,24 +383,45 @@ fun MangaInfoBox(
         }
         var bannerAspectRatio by remember(effectiveArtworkModel) { mutableFloatStateOf(0f) }
 
-        key(effectiveArtworkModel, detailsBackdropStyle, detailsPageLayout, detailsBackdropArtwork, activeStyle) {
+        val bannerFocusState = rememberBackdropFocusState(
+            cacheKey = effectiveArtworkModel as? String,
+            enabled = heroSmartFraming && !useManualFraming && isWideBanner,
+        )
+        val resolvedBannerAlignment = if (useManualFraming) {
+            manualBannerAlignment(bannerFocalX, bannerFocalY)
+        } else {
+            bannerFocusState.focusedAlignment(Alignment.Center)
+        }
+        val boundedDetailsBannerRequest = rememberBoundedArtworkRequest(
+            model = effectiveArtworkModel,
+            widthPx = detailsBannerW,
+            heightPx = detailsBannerH,
+            scale = Scale.FILL,
+            allowHardware = true,
+            crossfade = false,
+        )
+
+        key(effectiveArtworkModel, detailsBackdropStyle, detailsPageLayout, detailsBackdropArtwork, activeStyle, detailsBackgroundMode, bannerFocalX, bannerFocalY, bannerZoom) {
             when (detailsPageLayout) {
+                3 -> {
+                    // MODE 3: Centered Cover (No Wide Banner — lets full-screen Cinematic Blur / Ambient Glow shine)
+                }
+
                 0 -> {
-                    // MODE 0: Nuvio Hero Edge-to-Edge with 7-Stop Silk Bottom Dissolve
+                    // MODE 0: Nuvio Hero Edge-to-Edge with Seamless Feathered Dissolve
                     if (effectiveArtworkModel != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(effectiveArtworkModel)
-                                .crossfade(true)
-                                .build(),
+                            model = boundedDetailsBannerRequest ?: effectiveArtworkModel,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            alignment = Alignment.Center,
+                            alignment = resolvedBannerAlignment,
                             onError = {
+                                bannerFocusState.onImageFailed()
                                 if (chosenArtworkModel != manga) artworkLoadFailed = true
                             },
                             onSuccess = { result ->
                                 val image = result.result.image
+                                bannerFocusState.onImageLoaded(image)
                                 if (image.width > 0 && image.height > 0) {
                                     bannerAspectRatio = image.width.toFloat() / image.height.toFloat()
                                 }
@@ -387,158 +431,159 @@ fun MangaInfoBox(
                             },
                             modifier = Modifier
                                 .matchParentSize()
+                                .clipToBounds()
+                                .applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
                                 .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
+                                .let { if (isTransparentCanvas) it.featherArtwork(startYRatio = 0.54f) else it }
                                 .alpha(backdropAlpha),
                         )
 
-                        // Scrims drawn ON TOP OF the banner:
-                        // 1. Top status bar scrim for text readability
-                        // 2. Official Nuvio 7-Stop Silk Bottom Dissolve
+                        // Scrims drawn ON TOP OF the banner
                         Canvas(modifier = Modifier.matchParentSize()) {
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.70f),
-                                        Color.Black.copy(alpha = 0.20f),
+                                        Color.Black.copy(alpha = 0.65f),
+                                        Color.Black.copy(alpha = 0.18f),
                                         Color.Transparent,
                                     ),
                                     endY = (appBarPadding.toPx() + 20.dp.toPx()).coerceAtLeast(140f),
                                 ),
                             )
-                            // Official Nuvio 7-stop silk gradient dissolve into background
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.00f to Color.Transparent,
-                                        0.16f to backgroundColor.copy(alpha = 0.04f),
-                                        0.32f to backgroundColor.copy(alpha = 0.14f),
-                                        0.50f to backgroundColor.copy(alpha = 0.34f),
-                                        0.68f to backgroundColor.copy(alpha = 0.62f),
-                                        0.84f to backgroundColor.copy(alpha = 0.84f),
-                                        1.00f to backgroundColor,
+                            if (!isTransparentCanvas) {
+                                // Solid theme background: 7-stop silk gradient dissolve into solid surface
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.00f to Color.Transparent,
+                                            0.16f to backgroundColor.copy(alpha = 0.04f),
+                                            0.32f to backgroundColor.copy(alpha = 0.14f),
+                                            0.50f to backgroundColor.copy(alpha = 0.34f),
+                                            0.68f to backgroundColor.copy(alpha = 0.62f),
+                                            0.84f to backgroundColor.copy(alpha = 0.84f),
+                                            1.00f to backgroundColor,
+                                        ),
+                                        startY = size.height * 0.25f,
+                                        endY = size.height,
                                     ),
-                                    startY = size.height * 0.25f,
-                                    endY = size.height,
-                                ),
-                            )
+                                )
+                            }
                         }
                     }
                 }
 
                 1 -> {
-                    // MODE 1: Feathered Cinema Vignette (Full Widescreen Banner with Ambient Halo & Seamless Dissolve)
-                    if (effectiveArtworkModel != null || heroAllowCroppedFallback) {
-                        // Layer 1: Ambient Glow Underlay behind everything (including status bar)
-                        val underlayModel = effectiveArtworkModel ?: ambientArtworkModel
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(underlayModel)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.Center,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .blur(36.dp)
-                                .alpha(0.55f)
-                                .background(surfaceTintColor.copy(alpha = 0.12f)),
-                        )
-
-                        // Scrims for underlay halo dissolve into background
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        backgroundColor.copy(alpha = 0.45f),
-                                        backgroundColor.copy(alpha = 0.85f),
-                                        backgroundColor,
-                                    ),
-                                    startY = size.height * 0.40f,
-                                    endY = size.height,
-                                ),
+                    // MODE 1: Feathered Cinema Vignette (Full Widescreen Banner with Seamless Dissolve)
+                    if (!isTransparentCanvas) {
+                        if (effectiveArtworkModel != null || heroAllowCroppedFallback) {
+                            // Layer 1: Ambient Glow Underlay behind everything (including status bar)
+                            val underlayModel = effectiveArtworkModel ?: ambientArtworkModel
+                            AsyncImage(
+                                model = boundedDetailsBannerRequest ?: underlayModel,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.Center,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .blur(36.dp)
+                                    .alpha(0.55f)
+                                    .background(surfaceTintColor.copy(alpha = 0.12f)),
                             )
-                        }
-                    } else {
-                        // Covers not allowed as banner: render clean procedural fallback based on ambientCanvasStyle
-                        when (ambientCanvasStyle) {
-                            1 -> {
-                                Canvas(modifier = Modifier.matchParentSize()) {
-                                    drawRect(color = backgroundColor)
-                                    drawRect(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                primaryColor.copy(alpha = 0.45f),
-                                                primaryColor.copy(alpha = 0.12f),
-                                                Color.Transparent,
-                                            ),
-                                            center = Offset(size.width * 0.85f, size.height * 0.20f),
-                                            radius = size.width * 0.90f,
+
+                            // Scrims for underlay halo dissolve into background
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            backgroundColor.copy(alpha = 0.45f),
+                                            backgroundColor.copy(alpha = 0.85f),
+                                            backgroundColor,
                                         ),
-                                    )
-                                    drawRect(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                tertiaryColor.copy(alpha = 0.35f),
-                                                Color.Transparent,
-                                            ),
-                                            center = Offset(size.width * 0.15f, size.height * 0.70f),
-                                            radius = size.width * 0.80f,
-                                        ),
-                                    )
-                                }
+                                        startY = size.height * 0.40f,
+                                        endY = size.height,
+                                    ),
+                                )
                             }
-                            2 -> {
-                                Canvas(modifier = Modifier.matchParentSize()) {
-                                    drawRect(color = backgroundColor)
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = 0.15f),
-                                                Color.White.copy(alpha = 0.04f),
-                                                Color.Transparent,
+                        } else {
+                            // Covers not allowed as banner: render clean procedural fallback based on ambientCanvasStyle
+                            when (ambientCanvasStyle) {
+                                1 -> {
+                                    Canvas(modifier = Modifier.matchParentSize()) {
+                                        drawRect(color = backgroundColor)
+                                        drawRect(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    primaryColor.copy(alpha = 0.45f),
+                                                    primaryColor.copy(alpha = 0.12f),
+                                                    Color.Transparent,
+                                                ),
+                                                center = Offset(size.width * 0.85f, size.height * 0.20f),
+                                                radius = size.width * 0.90f,
                                             ),
-                                            startY = 0f,
-                                            endY = size.height * 0.50f,
-                                        ),
-                                    )
+                                        )
+                                        drawRect(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    tertiaryColor.copy(alpha = 0.35f),
+                                                    Color.Transparent,
+                                                ),
+                                                center = Offset(size.width * 0.15f, size.height * 0.70f),
+                                                radius = size.width * 0.80f,
+                                            ),
+                                        )
+                                    }
                                 }
-                            }
-                            else -> {
-                                Canvas(modifier = Modifier.matchParentSize()) {
-                                    drawRect(color = backgroundColor)
-                                    drawRect(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                primaryColor.copy(alpha = 0.30f),
-                                                primaryColor.copy(alpha = 0.08f),
-                                                Color.Transparent,
+                                2 -> {
+                                    Canvas(modifier = Modifier.matchParentSize()) {
+                                        drawRect(color = backgroundColor)
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.White.copy(alpha = 0.15f),
+                                                    Color.White.copy(alpha = 0.04f),
+                                                    Color.Transparent,
+                                                ),
+                                                startY = 0f,
+                                                endY = size.height * 0.50f,
                                             ),
-                                            center = Offset(size.width * 0.50f, size.height * 0.25f),
-                                            radius = size.width * 0.75f,
-                                        ),
-                                    )
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Canvas(modifier = Modifier.matchParentSize()) {
+                                        drawRect(color = backgroundColor)
+                                        drawRect(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    primaryColor.copy(alpha = 0.30f),
+                                                    primaryColor.copy(alpha = 0.08f),
+                                                    Color.Transparent,
+                                                ),
+                                                center = Offset(size.width * 0.50f, size.height * 0.25f),
+                                                radius = size.width * 0.75f,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Layer 2: Full Widescreen Foreground Banner with Feathered Dissolve
+                    // Layer 2: Full Widescreen Foreground Banner with Feathered Dissolve & Framing
                     if (effectiveArtworkModel != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(effectiveArtworkModel)
-                                .crossfade(true)
-                                .build(),
+                            model = boundedDetailsBannerRequest ?: effectiveArtworkModel,
                             contentDescription = null,
-                            contentScale = ContentScale.FillWidth,
-                            alignment = Alignment.TopCenter,
+                            contentScale = if (useManualFraming) ContentScale.Crop else ContentScale.FillWidth,
+                            alignment = if (useManualFraming) resolvedBannerAlignment else Alignment.TopCenter,
                             onError = {
+                                bannerFocusState.onImageFailed()
                                 if (chosenArtworkModel != manga) artworkLoadFailed = true
                             },
                             onSuccess = { result ->
                                 val image = result.result.image
+                                bannerFocusState.onImageLoaded(image)
                                 if (image.width > 0 && image.height > 0) {
                                     bannerAspectRatio = image.width.toFloat() / image.height.toFloat()
                                 }
@@ -548,6 +593,9 @@ fun MangaInfoBox(
                             },
                             modifier = Modifier
                                 .matchParentSize()
+                                .clipToBounds()
+                                .applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
+                                .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()
@@ -598,18 +646,17 @@ fun MangaInfoBox(
                     // MODE 2: Deep Scrim Bleed (Fill Screen with Deep Top Shadow)
                     if (effectiveArtworkModel != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(effectiveArtworkModel)
-                                .crossfade(true)
-                                .build(),
+                            model = boundedDetailsBannerRequest ?: effectiveArtworkModel,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            alignment = Alignment.Center,
+                            alignment = resolvedBannerAlignment,
                             onError = {
+                                bannerFocusState.onImageFailed()
                                 if (chosenArtworkModel != manga) artworkLoadFailed = true
                             },
                             onSuccess = { result ->
                                 val image = result.result.image
+                                bannerFocusState.onImageLoaded(image)
                                 if (image.width > 0 && image.height > 0) {
                                     bannerAspectRatio = image.width.toFloat() / image.height.toFloat()
                                 }
@@ -619,7 +666,10 @@ fun MangaInfoBox(
                             },
                             modifier = Modifier
                                 .matchParentSize()
+                                .clipToBounds()
+                                .applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
                                 .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
+                                .let { if (isTransparentCanvas) it.featherArtwork(startYRatio = 0.54f) else it }
                                 .alpha(backdropAlpha),
                         )
                     }
@@ -630,34 +680,36 @@ fun MangaInfoBox(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.85f),
-                                    Color.Black.copy(alpha = 0.50f),
-                                    Color.Black.copy(alpha = 0.15f),
+                                    Color.Black.copy(alpha = 0.80f),
+                                    Color.Black.copy(alpha = 0.42f),
+                                    Color.Black.copy(alpha = 0.12f),
                                     Color.Transparent,
                                 ),
                                 endY = topScrimEnd,
                             ),
                         )
 
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    backgroundColor.copy(alpha = 0.40f),
-                                    backgroundColor.copy(alpha = 0.85f),
-                                    backgroundColor,
-                                ),
-                                startY = size.height * 0.35f,
-                                endY = size.height * 0.80f,
-                            ),
-                        )
-
-                        if (size.height * 0.80f < size.height) {
+                        if (!isTransparentCanvas) {
                             drawRect(
-                                color = backgroundColor,
-                                topLeft = Offset(0f, size.height * 0.80f),
-                                size = Size(size.width, size.height * 0.20f),
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        backgroundColor.copy(alpha = 0.40f),
+                                        backgroundColor.copy(alpha = 0.85f),
+                                        backgroundColor,
+                                    ),
+                                    startY = size.height * 0.35f,
+                                    endY = size.height * 0.80f,
+                                ),
                             )
+
+                            if (size.height * 0.80f < size.height) {
+                                drawRect(
+                                    color = backgroundColor,
+                                    topLeft = Offset(0f, size.height * 0.80f),
+                                    size = Size(size.width, size.height * 0.20f),
+                                )
+                            }
                         }
                     }
                 }
@@ -808,8 +860,8 @@ fun MangaInfoBox(
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             if (!isTabletUi) {
                 when (detailsPageLayout) {
-                    0 -> {
-                        // Mode 0: Nuvio Hero (Official Nuvio Mobile Architecture - Centered layout with portrait cover & banner)
+                    0, 3 -> {
+                        // Mode 0: Nuvio Hero / Mode 3: Centered Cover (No Wide Banner)
                         MangaAndSourceTitlesNuvioHero(
                             appBarPadding = appBarPadding,
                             manga = manga,

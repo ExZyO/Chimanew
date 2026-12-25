@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +107,7 @@ import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioHeroSection
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioMangaShelf
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioQuickTrackerSheet
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberHeroStretchState
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.manga.track.TrackInfoDialogHomeScreen
 import eu.kanade.tachiyomi.ui.player.PlayerActivity
@@ -253,6 +255,7 @@ data object ChimanewHomeTab : Tab {
         }
 
         val listState = rememberLazyListState()
+        val heroStretchState = rememberHeroStretchState(listState)
 
         var hasScrolledToTopOnce by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(state.heroItems.size, state.shelves.size, state.activeMedia) {
@@ -291,7 +294,9 @@ data object ChimanewHomeTab : Tab {
             ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(heroStretchState.nestedScrollConnection),
                 ) {
                     // 1. Top Hero Section
                     if (state.heroItems.isNotEmpty()) {
@@ -300,6 +305,8 @@ data object ChimanewHomeTab : Tab {
                                 items = state.heroItems,
                                 heroStyle = state.heroStyle,
                                 heroArtworkSources = state.heroArtworkSources,
+                                listState = listState,
+                                pullStretchPx = { heroStretchState.stretchPx },
                                 onItemClick = onCardClick,
                                 onResumeClick = onResumeClick,
                                 onQuickStatusClick = onTrackerClick,

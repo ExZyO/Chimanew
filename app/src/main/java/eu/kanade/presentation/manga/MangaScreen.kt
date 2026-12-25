@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -99,6 +101,11 @@ import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.source.online.all.NHentai
 import eu.kanade.tachiyomi.source.online.all.Pururin
 import eu.kanade.tachiyomi.source.online.english.EightMuses
+import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaScreenModel
 import eu.kanade.tachiyomi.ui.manga.MergedMangaData
@@ -489,7 +496,9 @@ private fun MangaScreenSmallImpl(
         }
     })
 
+    DetailsCinematicBackgroundContainer(manga = state.manga) { scaffoldContainerColor ->
     Scaffold(
+        containerColor = scaffoldContainerColor,
         topBar = {
             val selectedChapterCount: Int = remember(chapters) {
                 chapters.count { it.selected }
@@ -846,6 +855,73 @@ private fun MangaScreenSmallImpl(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun DetailsCinematicBackgroundContainer(
+    manga: Manga,
+    content: @Composable (containerColor: Color) -> Unit,
+) {
+    val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
+    val backgroundMode by chimanewPreferences.detailsBackgroundMode().collectAsState()
+    val useAnilistArtwork by chimanewPreferences.useAnilistArtworkInDetails().collectAsState()
+    val customBannerUrl by chimanewPreferences.mangaCustomBannerUrl(manga.id).collectAsState()
+    val excludedBanners by chimanewPreferences.mangaExcludedBannerSources(manga.id).collectAsState()
+    val waterfallRepo = remember { Injekt.get<ArtworkWaterfallRepository>() }
+    val mangaTitle = remember(manga) { manga.ogTitle ?: manga.title }
+    val cachedArtwork = remember(mangaTitle, manga.id, excludedBanners, manga.coverLastModified) {
+        waterfallRepo.getCached(mangaTitle, defaultCoverUrl = manga.thumbnailUrl, mangaId = manga.id)
+    }
+    val validCustomBanner = remember(customBannerUrl, mangaTitle) {
+        customBannerUrl.takeIf {
+            it.isNotBlank() &&
+                !it.equals("NONE", ignoreCase = true) &&
+                !it.equals("COVER", ignoreCase = true) &&
+                ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, mangaTitle)
+        }
+    }
+    val backdropModel: Any = when {
+        validCustomBanner != null -> validCustomBanner
+        useAnilistArtwork && !cachedArtwork?.bannerUrl.isNullOrBlank() -> cachedArtwork!!.bannerUrl!!
+        useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank() -> cachedArtwork!!.posterUrl!!
+        else -> manga
+    }
+    val backdropKey = (backdropModel as? String) ?: "manga_cover_${manga.id}_${manga.coverLastModified}"
+
+    when (backgroundMode) {
+        0 -> {
+            // Cinematic Blur: full-screen 128px 3-pass box-blurred artwork canvas (zero flash)
+            val blurredImage = rememberArtworkBackdrop(
+                model = backdropModel,
+                cacheKey = backdropKey,
+                enabled = true,
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                ArtworkBackdrop(image = blurredImage)
+                content(Color.Transparent)
+            }
+        }
+        1 -> {
+            // Ambient Glow: smooth multi-stop color aura extracted from cover art
+            val coverModel: Any = if (useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank()) {
+                cachedArtwork!!.posterUrl!!
+            } else {
+                manga
+            }
+            val coverKey = (coverModel as? String) ?: "manga_cover_${manga.id}_${manga.coverLastModified}"
+            CoverGlowBox(
+                model = coverModel,
+                cacheKey = coverKey,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                content(Color.Transparent)
+            }
+        }
+        else -> {
+            content(MaterialTheme.colorScheme.background)
+        }
+    }
 }
 
 @Composable
@@ -977,7 +1053,9 @@ private fun MangaScreenLargeImpl(
         }
     })
 
+    DetailsCinematicBackgroundContainer(manga = state.manga) { scaffoldContainerColor ->
     Scaffold(
+        containerColor = scaffoldContainerColor,
         topBar = {
             val selectedChapterCount = remember(chapters) {
                 chapters.count { it.selected }
@@ -1306,6 +1384,7 @@ private fun MangaScreenLargeImpl(
                 },
             )
         }
+    }
     }
 }
 
