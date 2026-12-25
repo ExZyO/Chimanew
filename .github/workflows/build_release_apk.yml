@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Release APK
+    name: Build Release APK & Run Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -39,6 +39,7 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
       - name: Cache Gradle build outputs
         uses: actions/cache@v4
         with:
@@ -61,6 +62,19 @@ jobs:
 
       - name: Clean CMake cache
         run: rm -rf app/.cxx chimahon/.cxx
+
+      - name: Run Automated Unit Tests
+        id: unit_tests
+        run: ./gradlew testReleaseUnitTest -PtargetAbi=arm64-v8a
+
+      - name: Upload Unit Test Report on Failure
+        if: steps.unit_tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports-${{ github.sha }}
+          path: |
+            **/build/reports/tests/testReleaseUnitTest
+          if-no-files-found: ignore
 
       - name: Build Release APK
         run: ./gradlew assembleRelease -Penable-updater -PtargetAbi=arm64-v8a
@@ -94,4 +108,90 @@ jobs:
             gh release create "$tag" app/build/outputs/apk/release/*.apk \
               --title "Chimanew ($tag)" \
               $NOTES_ARGS
+          fi
+
+  debug-and-lint:
+    name: Build Debug APK (Watchdogs) & Android Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Gradle build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/build-cache-1
+            .gradle/configuration-cache
+          key: gradle-debug-lint-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-debug-lint-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
+            gradle-debug-lint-
+
+      - name: Write client_secrets.json (if available)
+        env:
+          GOOGLE_CLIENT_SECRETS_JSON: ${{ secrets.GOOGLE_CLIENT_SECRETS_JSON }}
+        run: |
+          if [ -n "$GOOGLE_CLIENT_SECRETS_JSON" ]; then
+            mkdir -p app/src/main/assets
+            printf '%s\n' "$GOOGLE_CLIENT_SECRETS_JSON" > app/src/main/assets/client_secrets.json
+          fi
+
+      - name: Clean CMake cache
+        run: rm -rf app/.cxx chimahon/.cxx
+
+      - name: Build Debug APK (StrictMode + LeakCanary + Health Telemetry)
+        run: ./gradlew assembleDebug -Pchimahon.debugAbi=arm64-v8a
+
+      - name: Run Automated Android Lint
+        run: ./gradlew :app:lintDebug -Pchimahon.debugAbi=arm64-v8a
+
+      - name: Upload Android Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
+      - name: Upload arm64-v8a Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-arm64-v8a-debug
+          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: error
+
+      - name: Publish Debug APK Pre-Release (Side-by-Side)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver="$(grep -E 'versionName\s*=\s*' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          debug_apk="$(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -n1)"
+          cp "$debug_apk" chimanew-dev-debug.apk
+          notes="Side-by-side Debug APK for Chimanew v${ver} (app.chimanew.dev). Includes StrictMode main-thread & resource-leak watchdog, LeakCanary automatic memory leak detection, and live image cache-hit & duplicate-network telemetry. Zero overhead in Release APKs."
+          if gh release view "debug-latest" > /dev/null 2>&1; then
+            gh release upload "debug-latest" chimanew-dev-debug.apk --clobber
+            gh release edit "debug-latest" --title "Chimanew Debug (v${ver})" --notes "$notes" --prerelease
+          else
+            gh release create "debug-latest" chimanew-dev-debug.apk \
+              --title "Chimanew Debug (v${ver})" \
+              --notes "$notes" \
+              --prerelease
           fi

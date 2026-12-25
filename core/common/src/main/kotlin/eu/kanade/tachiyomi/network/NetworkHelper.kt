@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.util.Log
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.DebugNetworkHealthInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import exh.log.EHLogLevel
@@ -33,6 +36,9 @@ import kotlin.random.Random
     private val sharedDispatcher = okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 12 }
     private val sharedPool = ConnectionPool(30, 5, TimeUnit.MINUTES)
     private val sharedCache by lazy { Cache(File(context.cacheDir, "network_cache"), 64L * 1024 * 1024) }
+
+    private val isDebuggable: Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     // KMK -->
     private val delegatedSourcesEnabled = delegateSourcePreferences.delegateSources().get()
@@ -122,6 +128,22 @@ import kotlin.random.Random
                 }
                 chain.proceed(req)
             }
+
+        // Debug-only duplicate-request, slow-call, and HTTP error telemetry (zero overhead in Release)
+        if (isDebuggable) {
+            builder.addInterceptor(
+                DebugNetworkHealthInterceptor { tag, message, error ->
+                    val sink = debugHealthSink
+                    if (sink != null) {
+                        sink(tag, message, error)
+                    } else if (error != null) {
+                        Log.w("ChimanewHealth", "[$tag] $message", error)
+                    } else {
+                        Log.w("ChimanewHealth", "[$tag] $message")
+                    }
+                },
+            )
+        }
 
         // KMK -->
         if (EHLogLevel.isExtraLogging()) {
@@ -341,5 +363,11 @@ import kotlin.random.Random
         }
 
         fun solveUaFor(host: String): String? = solveUaByHost[host]
+
+        /**
+         * Optional debug-only sink receiving duplicate-request, slow-call, and network error telemetry.
+         */
+        @Volatile
+        var debugHealthSink: ((tag: String, message: String, error: Throwable?) -> Unit)? = null
     }
 }

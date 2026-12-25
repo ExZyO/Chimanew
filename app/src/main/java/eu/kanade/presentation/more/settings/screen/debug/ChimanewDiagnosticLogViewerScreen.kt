@@ -181,6 +181,7 @@ class ChimanewDiagnosticLogViewerScreen : Screen() {
             DiagnosticCategory.DETAILS -> Color(0xFFAB47BC) // Purple
             DiagnosticCategory.SHELVES -> Color(0xFF42A5F5) // Blue
             DiagnosticCategory.UPDATES -> Color(0xFFFF7043) // Deep Orange
+            DiagnosticCategory.HEALTH -> Color(0xFFEF5350) // Red
         }
 
         Box(

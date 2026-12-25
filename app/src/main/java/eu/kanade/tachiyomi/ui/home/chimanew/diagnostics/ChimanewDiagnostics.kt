@@ -2,6 +2,7 @@
 package eu.kanade.tachiyomi.ui.home.chimanew.diagnostics
 
 import android.util.Log
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +21,7 @@ enum class DiagnosticCategory(val code: String, val label: String) {
     DETAILS("details", "Details Page & Backdrops"),
     SHELVES("shelves", "Home Shelves & Trackers"),
     UPDATES("updates", "Library Updates & Tracker Engine"),
+    HEALTH("health", "Health, Watchdog & Cache Telemetry"),
 }
 
 data class DiagnosticEntry(
@@ -78,6 +80,27 @@ object ChimanewDiagnostics {
         message: () -> String,
     ) {
         log(category, tag, null, message)
+    }
+
+    /**
+     * Records a health/watchdog/telemetry event. Always active in Debug builds so
+     * StrictMode violations, duplicate network calls, and image cache hits/misses are
+     * captured automatically without toggling diagnostics manually; opt-in in Release builds.
+     */
+    fun logHealth(
+        tag: String,
+        message: String,
+        throwable: Throwable? = null,
+    ) {
+        try {
+            if (!BuildConfig.DEBUG) {
+                if (!preferences.enableDiagnostics().get()) return
+                if (DiagnosticCategory.HEALTH.code !in preferences.diagnosticCategories().get()) return
+            }
+            addEntry(DiagnosticCategory.HEALTH, tag, message, throwable)
+        } catch (_: Throwable) {
+            // Fail silently
+        }
     }
 
     @PublishedApi internal fun addEntry(

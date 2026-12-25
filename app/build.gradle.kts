@@ -78,8 +78,8 @@ android {
         // EaZy Nuvio+ / Chimanew
         applicationId = "app.chimanew"
 
-        versionCode = releaseVersionCode ?: 20692
-        versionName = releaseVersionName ?: "2.6.92"
+        versionCode = releaseVersionCode ?: 20693
+        versionName = releaseVersionName ?: "2.6.93"
         // KMK <--
 
         // EaZy Nuvio+ / Chimanew: Dynamically extract client ID prefix for Google OAuth callback
@@ -502,7 +502,7 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 
     // For detecting memory leaks; see https://square.github.io/leakcanary/
-    // debugImplementation(libs.leakcanary.android)
+    debugImplementation(libs.leakcanary.android)
     implementation(libs.leakcanary.plumber)
 
     testImplementation(kotlinx.coroutines.test)

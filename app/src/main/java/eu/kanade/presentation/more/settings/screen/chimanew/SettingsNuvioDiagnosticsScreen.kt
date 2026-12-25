@@ -57,6 +57,7 @@ object SettingsNuvioDiagnosticsScreen : SearchableSettings {
                             "details" to stringResource(MR.strings.pref_chimanew_diag_cat_details),
                             "shelves" to stringResource(MR.strings.pref_chimanew_diag_cat_shelves),
                             "updates" to stringResource(MR.strings.pref_chimanew_diag_cat_updates),
+                            "health" to "Health, Watchdog & Cache Telemetry",
                         ),
                         title = stringResource(MR.strings.pref_chimanew_diagnostic_categories),
                         subtitle = stringResource(MR.strings.pref_chimanew_diagnostic_categories_summary),

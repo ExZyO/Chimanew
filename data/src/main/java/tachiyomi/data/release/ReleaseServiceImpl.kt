@@ -73,23 +73,33 @@ class ReleaseServiceImpl(
     }
     // KMK <--
 
-    private fun getDownloadLink(release: GithubRelease, isFoss: Boolean): String? {
-        val assets = release.assets.filter { it.name.endsWith(".apk") }
-        val map = assets.associate { asset ->
-            BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
-        }
-
-        // EaZy Nuvio+ / Chimanew
-        return if (!isFoss) {
-            map[Build.SUPPORTED_ABIS[0]] ?: map[null] ?: assets.firstOrNull()?.downloadLink
-        } else {
-            map[FOSS] ?: assets.firstOrNull()?.downloadLink
-        }
-    }
+    private fun getDownloadLink(release: GithubRelease, isFoss: Boolean): String? =
+        selectDownloadLink(release.assets, isFoss, Build.SUPPORTED_ABIS[0])
 
     companion object {
         private const val FOSS = "foss"
         private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+        fun selectDownloadLink(
+            assets: List<GitHubAsset>,
+            isFoss: Boolean,
+            primaryAbi: String,
+        ): String? {
+            val releaseApks = assets.filter {
+                it.name.endsWith(".apk", ignoreCase = true) &&
+                    !it.name.contains("debug", ignoreCase = true)
+            }
+            val map = releaseApks.associate { asset ->
+                BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
+            }
+
+            // EaZy Nuvio+ / Chimanew
+            return if (!isFoss) {
+                map[primaryAbi] ?: map[null] ?: releaseApks.firstOrNull()?.downloadLink
+            } else {
+                map[FOSS] ?: releaseApks.firstOrNull()?.downloadLink
+            }
+        }
 
         /**
          * Regular expression that matches a mention to a valid GitHub username, like it's

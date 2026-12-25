@@ -74,6 +74,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences
 import eu.kanade.tachiyomi.ui.dictionary.ScreenLookupServiceState
+import eu.kanade.tachiyomi.ui.home.chimanew.diagnostics.ChimanewDebugWatchdog
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.GLUtil
@@ -174,6 +175,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         AnkiAppSelection.packageName = Injekt.get<DictionaryPreferences>().ankiAppPackage().get()
 
         setupExhLogging() // EXH logging
+        if (BuildConfig.DEBUG) {
+            ChimanewDebugWatchdog.install()
+        }
         if (!LogcatLogger.isInstalled) {
             val minLogPriority = when {
                 // KMK -->
@@ -329,6 +333,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // KMK -->
             if (EHLogLevel.isExtraLogging()) logger(DebugLogger())
             // KMK <--
+
+            // Debug-only Coil RAM/Disk/Network cache-hit telemetry (zero overhead in Release)
+            if (BuildConfig.DEBUG) {
+                eventListener(ChimanewDebugWatchdog.createImageTelemetryListener())
+            }
 
             // EaZy Nuvio+ / Chimanew: Boosted parallelism for multi-core hardware decoding & fast image fetching
             fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(16))
