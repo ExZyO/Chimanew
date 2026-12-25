@@ -17,7 +17,9 @@ import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.ui.youtube.YouTubeExtension
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
@@ -44,6 +48,10 @@ class AnimeExtensionManager(
 
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    // Packages uninstalled/untrusted while async init is still loading; the
+    // init merge must not resurrect them.
+    private val removedBeforeInit = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val api = AnimeExtensionApi()
 
@@ -67,7 +75,14 @@ class AnimeExtensionManager(
     val untrustedExtensionsFlow = untrustedExtensionMapFlow.mapExtensions(scope)
 
     init {
-        initExtensions()
+        // Defer extension APK/DEX/icon loading off the startup/DI path:
+        // flows start empty and populate when loading finishes (isInitialized flips then).
+        // Short delay lets Frame 1 render before extension DEX verification
+        // contends on ART's ClassLinker lock.
+        scope.launch(Dispatchers.IO) {
+            delay(150)
+            initExtensions()
+        }
         AnimeExtensionInstallReceiver(InstallationListener()).register(context)
     }
 
@@ -81,7 +96,9 @@ class AnimeExtensionManager(
     }
 
     fun getExtensionPackage(sourceId: Long): String? {
-        return installedExtensionsFlow.value.find { extension ->
+        // Read the map directly: installedExtensionsFlow is SharingStarted.Lazily
+        // and stays at its initial value until a collector subscribes.
+        return (installedExtensionMapFlow.value.values + builtInYouTubeExtension).find { extension ->
             extension.sources.any { it.id == sourceId }
         }
             ?.pkgName
@@ -107,18 +124,38 @@ class AnimeExtensionManager(
 
     fun getSourceData(id: Long) = availableExtensionsSourcesData[id]
 
-    private fun initExtensions() {
+    private suspend fun initExtensions() {
         val extensions = AnimeExtensionLoader.loadExtensions(context)
 
-        installedExtensionMapFlow.value = extensions
+        val loadedInstalled = extensions
             .filterIsInstance<AnimeLoadResult.Success>()
+            .filterNot { it.extension.pkgName in removedBeforeInit }
+            .associate { it.extension.pkgName to it.extension }
+        val loadedUntrusted = extensions
+            .filterIsInstance<AnimeLoadResult.Untrusted>()
+            .filterNot { it.extension.pkgName in removedBeforeInit }
             .associate { it.extension.pkgName to it.extension }
 
-        untrustedExtensionMapFlow.value = extensions
-            .filterIsInstance<AnimeLoadResult.Untrusted>()
-            .associate { it.extension.pkgName to it.extension }
+        // Atomic merge: entries registered during async load win, anything
+        // uninstalled/untrusted mid-load is not resurrected.
+        installedExtensionMapFlow.update { current ->
+            val untrustedNow = untrustedExtensionMapFlow.value.keys
+            loadedInstalled.filterKeys { it !in untrustedNow && it !in removedBeforeInit } + current
+        }
+        untrustedExtensionMapFlow.update { current ->
+            val installedNow = installedExtensionMapFlow.value.keys
+            loadedUntrusted.filterKeys { it !in installedNow && it !in removedBeforeInit } + current
+        }
 
         _isInitialized.value = true
+        removedBeforeInit.clear()
+
+        // findAvailableExtensions() may have finished before init and found no
+        // installed extensions to badge; reconcile update/obsolete status now.
+        val available = availableExtensionMapFlow.value.values.toList()
+        if (available.isNotEmpty()) {
+            updatedInstalledExtensionsStatuses(available)
+        }
     }
 
     suspend fun findAvailableExtensions() {
@@ -138,36 +175,36 @@ class AnimeExtensionManager(
     }
 
     private fun updatedInstalledExtensionsStatuses(availableExtensions: List<AnimeExtension.Available>) {
-        val installedExtensionsMap = installedExtensionMapFlow.value.toMutableMap()
-        var changed = false
-        for ((pkgName, extension) in installedExtensionsMap) {
-            val availableExt = availableExtensions.find {
-                it.signatureHash == extension.signatureHash && it.pkgName == pkgName
-            }
+        installedExtensionMapFlow.update { current ->
+            val installedExtensionsMap = current.toMutableMap()
+            var changed = false
+            for ((pkgName, extension) in installedExtensionsMap) {
+                val availableExt = availableExtensions.find {
+                    it.signatureHash == extension.signatureHash && it.pkgName == pkgName
+                }
 
-            if (availableExt == null && (!extension.isObsolete || extension.hasUpdate)) {
-                installedExtensionsMap[pkgName] = extension.copy(
-                    isObsolete = true,
-                    hasUpdate = false,
-                )
-                changed = true
-            } else if (availableExt != null) {
-                val hasUpdate = extension.updateExists(availableExt)
-                if (hasUpdate != extension.hasUpdate ||
-                    availableExt.repoUrl != extension.repoUrl ||
-                    extension.isObsolete
-                ) {
+                if (availableExt == null && (!extension.isObsolete || extension.hasUpdate)) {
                     installedExtensionsMap[pkgName] = extension.copy(
-                        hasUpdate = hasUpdate,
-                        repoUrl = availableExt.repoUrl,
-                        isObsolete = false,
+                        isObsolete = true,
+                        hasUpdate = false,
                     )
                     changed = true
+                } else if (availableExt != null) {
+                    val hasUpdate = extension.updateExists(availableExt)
+                    if (hasUpdate != extension.hasUpdate ||
+                        availableExt.repoUrl != extension.repoUrl ||
+                        extension.isObsolete
+                    ) {
+                        installedExtensionsMap[pkgName] = extension.copy(
+                            hasUpdate = hasUpdate,
+                            repoUrl = availableExt.repoUrl,
+                            isObsolete = false,
+                        )
+                        changed = true
+                    }
                 }
             }
-        }
-        if (changed) {
-            installedExtensionMapFlow.value = installedExtensionsMap
+            if (changed) installedExtensionsMap else current
         }
         updatePendingUpdatesCount()
     }
@@ -205,7 +242,7 @@ class AnimeExtensionManager(
 
         trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash)
 
-        untrustedExtensionMapFlow.value -= extension.pkgName
+        untrustedExtensionMapFlow.update { it - extension.pkgName }
 
         AnimeExtensionLoader.loadExtensionFromPkgName(context, extension.pkgName)
             .let { it as? AnimeLoadResult.Success }
@@ -213,16 +250,17 @@ class AnimeExtensionManager(
     }
 
     private fun registerNewExtension(extension: AnimeExtension.Installed) {
-        installedExtensionMapFlow.value += extension
+        installedExtensionMapFlow.update { it + extension }
     }
 
     private fun registerUpdatedExtension(extension: AnimeExtension.Installed) {
-        installedExtensionMapFlow.value += extension
+        installedExtensionMapFlow.update { it + extension }
     }
 
     private fun unregisterExtension(pkgName: String) {
-        installedExtensionMapFlow.value -= pkgName
-        untrustedExtensionMapFlow.value -= pkgName
+        if (!_isInitialized.value) removedBeforeInit.add(pkgName)
+        installedExtensionMapFlow.update { it - pkgName }
+        untrustedExtensionMapFlow.update { it - pkgName }
     }
 
     private inner class InstallationListener : AnimeExtensionInstallReceiver.Listener {
@@ -238,8 +276,8 @@ class AnimeExtensionManager(
         }
 
         override fun onExtensionUntrusted(extension: AnimeExtension.Untrusted) {
-            installedExtensionMapFlow.value -= extension.pkgName
-            untrustedExtensionMapFlow.value += extension
+            installedExtensionMapFlow.update { it - extension.pkgName }
+            untrustedExtensionMapFlow.update { it + extension }
             updatePendingUpdatesCount()
         }
 
