@@ -41,6 +41,7 @@ class AppUpdateChecker(
                     versionName = BuildConfig.VERSION_NAME,
                     repository = getGithubRepo(peekIntoPreview),
                     forceCheck = forceCheck,
+                    isDebug = BuildConfig.DEBUG,
                 ),
             )
 
@@ -86,6 +87,7 @@ class AppUpdateChecker(
                     commitCount = BuildConfig.COMMIT_COUNT.toInt(),
                     versionName = BuildConfig.VERSION_NAME,
                     repository = getGithubRepo(peekIntoPreview),
+                    isDebug = BuildConfig.DEBUG,
                 ),
             )
         }
@@ -102,6 +104,6 @@ fun getGithubRepo(peekIntoPreview: Boolean = false): String {
 
 val RELEASE_TAG: String by lazy { getReleaseTag() }
 
-fun getReleaseTag(peekIntoPreview: Boolean = false): String = "v${BuildConfig.VERSION_NAME}"
+fun getReleaseTag(peekIntoPreview: Boolean = false): String = "v${BuildConfig.VERSION_NAME.substringBefore('-')}"
 
 val RELEASE_URL = "https://github.com/$GITHUB_REPO/releases/tag/$RELEASE_TAG"

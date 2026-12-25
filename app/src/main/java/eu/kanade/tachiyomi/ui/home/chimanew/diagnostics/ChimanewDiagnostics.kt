@@ -46,7 +46,8 @@ data class DiagnosticEntry(
 
 object ChimanewDiagnostics {
     private const val LOGCAT_TAG = "ChimanewDiag"
-    private const val MAX_ENTRIES = 2500
+    private const val MAX_ENTRIES = 500
+    private const val MAX_STORED_ERROR_CHARS = 600
 
     private val idGenerator = AtomicLong(0L)
     private val buffer = ArrayDeque<DiagnosticEntry>(MAX_ENTRIES)
@@ -109,28 +110,39 @@ object ChimanewDiagnostics {
         msg: String,
         throwable: Throwable?,
     ) {
-        val errString = throwable?.let { Log.getStackTraceString(it).trimEnd() }
+        val fullErrString = throwable?.let { Log.getStackTraceString(it).trimEnd() }
+        val storedErrString = fullErrString?.let {
+            if (it.length > MAX_STORED_ERROR_CHARS) it.take(MAX_STORED_ERROR_CHARS) + "..." else it
+        }
 
         // 1. Android Logcat output
-        if (errString != null) {
-            Log.e(LOGCAT_TAG, "[${category.code.uppercase()}] [$tag] $msg\n$errString")
+        if (fullErrString != null) {
+            Log.e(LOGCAT_TAG, "[${category.code.uppercase()}] [$tag] $msg\n$fullErrString")
         } else {
             Log.d(LOGCAT_TAG, "[${category.code.uppercase()}] [$tag] $msg")
         }
 
-        // 2. Thread-safe Ring Buffer
+        // 2. Thread-safe Ring Buffer (only snapshot to StateFlow when viewer is actively subscribed)
         val entry = DiagnosticEntry(
             id = idGenerator.incrementAndGet(),
             category = category,
             tag = tag,
             message = msg,
-            error = errString,
+            error = storedErrString,
         )
         synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {
                 buffer.removeFirst()
             }
             buffer.addLast(entry)
+            if (_entriesFlow.subscriptionCount.value > 0) {
+                _entriesFlow.value = buffer.toList()
+            }
+        }
+    }
+
+    fun refreshEntriesFlow() {
+        synchronized(lock) {
             _entriesFlow.value = buffer.toList()
         }
     }

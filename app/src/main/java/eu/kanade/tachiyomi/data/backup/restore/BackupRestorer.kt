@@ -26,11 +26,16 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.SavedSearchRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.SourceNovelRestorer
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewHomeScreenModel
+import eu.kanade.tachiyomi.ui.home.chimanew.data.AnilistCoverRepository
+import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
@@ -173,6 +178,10 @@ class BackupRestorer(
                     backup.backupAnimeCategories.takeIf { options.categories },
                 )
                 restoreGlobalStats(backup.backupMangaStats, backup.backupAnkiStats)
+                restoreArtworkCaches(
+                    backup.backupArtworkWaterfallCacheJson,
+                    backup.backupAnilistTitleCacheJson,
+                )
             }
             if (options.sourceSettings) {
                 restoreSourcePreferences(backup.backupSourcePreferences)
@@ -346,6 +355,23 @@ class BackupRestorer(
                 .show(Notifications.ID_RESTORE_PROGRESS)
             // KMK <--
         }
+    }
+
+    private fun CoroutineScope.restoreArtworkCaches(
+        waterfallCacheJson: String?,
+        anilistCacheJson: String?,
+    ) = launch {
+        if (waterfallCacheJson.isNullOrBlank() && anilistCacheJson.isNullOrBlank()) return@launch
+        ensureActive()
+        withContext(Dispatchers.IO) {
+            if (!waterfallCacheJson.isNullOrBlank()) {
+                Injekt.get<ArtworkWaterfallRepository>().importCacheJson(waterfallCacheJson)
+            }
+            if (!anilistCacheJson.isNullOrBlank()) {
+                Injekt.get<AnilistCoverRepository>().importCacheJson(anilistCacheJson)
+            }
+        }
+        ChimanewHomeScreenModel.triggerRefresh()
     }
 
     private fun CoroutineScope.restoreSourcePreferences(preferences: List<BackupSourcePreferences>) = launch {

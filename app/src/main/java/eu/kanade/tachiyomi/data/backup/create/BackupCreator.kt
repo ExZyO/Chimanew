@@ -54,6 +54,10 @@ import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import eu.kanade.tachiyomi.data.backup.models.BackupSearchHistory
+import eu.kanade.tachiyomi.ui.home.chimanew.data.AnilistCoverRepository
+import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tachiyomi.domain.history.interactor.GetSearchHistory
 import tachiyomi.domain.history.model.SearchHistory
 
@@ -157,6 +161,9 @@ class BackupCreator(
                 backupAnkiStats = backupAnkiStats(options),
                 backupSearchHistory = backupSearchHistory(options),
                 // Chimahon <--
+                // Chimanew artwork metadata caches
+                backupArtworkWaterfallCacheJson = backupArtworkWaterfallCache(options),
+                backupAnilistTitleCacheJson = backupAnilistTitleCache(options),
             )
 
             val byteArray = parser.encodeToByteArray(Backup.serializer(), backup)
@@ -302,6 +309,20 @@ class BackupCreator(
     fun backupAnkiStats(options: BackupOptions): List<com.canopus.chimareader.data.AnkiStats> {
         if (!options.appSettings) return emptyList()
         return com.canopus.chimareader.data.AnkiStatsStorage.loadAll(context)
+    }
+
+    suspend fun backupArtworkWaterfallCache(options: BackupOptions): String? {
+        if (!options.appSettings) return null
+        return withContext(Dispatchers.IO) {
+            Injekt.get<ArtworkWaterfallRepository>().exportCacheJson()
+        }
+    }
+
+    suspend fun backupAnilistTitleCache(options: BackupOptions): String? {
+        if (!options.appSettings) return null
+        return withContext(Dispatchers.IO) {
+            Injekt.get<AnilistCoverRepository>().exportCacheJson()
+        }
     }
 
     suspend fun backupSearchHistory(options: BackupOptions): List<BackupSearchHistory> {

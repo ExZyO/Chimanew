@@ -23,7 +23,7 @@ class ReleaseServiceImpl(
                 .parseAs<GithubRelease>()
         }
 
-        val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss) ?: return null
+        val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss, isDebug = arguments.isDebug) ?: return null
 
         return Release(
             version = release.version,
@@ -43,7 +43,7 @@ class ReleaseServiceImpl(
                 .awaitSuccess()
                 .parseAs<List<GithubRelease>>()
                 .mapNotNull { release ->
-                    val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss) ?: return@mapNotNull null
+                    val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss, isDebug = arguments.isDebug) ?: return@mapNotNull null
 
                     Release(
                         version = release.version,
@@ -73,8 +73,8 @@ class ReleaseServiceImpl(
     }
     // KMK <--
 
-    private fun getDownloadLink(release: GithubRelease, isFoss: Boolean): String? =
-        selectDownloadLink(release.assets, isFoss, Build.SUPPORTED_ABIS[0])
+    private fun getDownloadLink(release: GithubRelease, isFoss: Boolean, isDebug: Boolean = false): String? =
+        selectDownloadLink(release.assets, isFoss, Build.SUPPORTED_ABIS[0], isDebug)
 
     companion object {
         private const val FOSS = "foss"
@@ -84,20 +84,22 @@ class ReleaseServiceImpl(
             assets: List<GitHubAsset>,
             isFoss: Boolean,
             primaryAbi: String,
+            isDebug: Boolean = false,
         ): String? {
-            val releaseApks = assets.filter {
-                it.name.endsWith(".apk", ignoreCase = true) &&
-                    !it.name.contains("debug", ignoreCase = true)
+            val matchingApks = assets.filter {
+                val isApk = it.name.endsWith(".apk", ignoreCase = true)
+                val isDebugAsset = it.name.contains("debug", ignoreCase = true)
+                isApk && (if (isDebug) isDebugAsset else !isDebugAsset)
             }
-            val map = releaseApks.associate { asset ->
+            val map = matchingApks.associate { asset ->
                 BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
             }
 
             // EaZy Nuvio+ / Chimanew
             return if (!isFoss) {
-                map[primaryAbi] ?: map[null] ?: releaseApks.firstOrNull()?.downloadLink
+                map[primaryAbi] ?: map[null] ?: matchingApks.firstOrNull()?.downloadLink
             } else {
-                map[FOSS] ?: releaseApks.firstOrNull()?.downloadLink
+                map[FOSS] ?: matchingApks.firstOrNull()?.downloadLink
             }
         }
 

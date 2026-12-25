@@ -231,11 +231,13 @@ class ArtworkWaterfallRepository(
     private var saveJob: Job? = null
 
     init {
-        if (preferences.artworkCacheSanitizedVersion().get() < 20682) {
-            preferences.artworkCacheSanitizedVersion().set(20682)
-            clearCache()
-        } else {
-            loadFromDisk()
+        scope.launch {
+            if (preferences.artworkCacheSanitizedVersion().get() < 20682) {
+                preferences.artworkCacheSanitizedVersion().set(20682)
+                clearCache()
+            } else {
+                loadFromDisk()
+            }
         }
     }
 
@@ -335,6 +337,51 @@ class ArtworkWaterfallRepository(
             } catch (e: Exception) {
                 logcat(throwable = e) { "Failed to save persistent artwork cache to disk" }
             }
+        }
+    }
+
+    fun exportCacheJson(): String? {
+        return try {
+            if (cache.isNotEmpty()) {
+                val snapshot = cache.mapValues { (_, value) ->
+                    PersistedArtworkEntry(
+                        bannerUrl = value.bannerUrl,
+                        posterUrl = value.posterUrl,
+                        allBanners = value.allAvailableBanners,
+                        allCovers = value.allAvailableCovers.map { PersistedCoverOption(it.url, it.source, it.subtitle) },
+                        bannerOptions = value.bannerOptions.map { PersistedBannerOption(it.url, it.source) },
+                        ratings = value.ratings.map { PersistedRating(it.score10, it.score100, it.source) },
+                        queriedProviders = value.queriedProviders.toList(),
+                    )
+                }
+                jsonHelper.encodeToString(snapshot)
+            } else if (cacheFile.exists()) {
+                cacheFile.readText().takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            logcat(throwable = e) { "Failed to export artwork waterfall cache for backup" }
+            null
+        }
+    }
+
+    fun importCacheJson(content: String?) {
+        if (content.isNullOrBlank()) return
+        try {
+            // Validate JSON before overwriting disk cache
+            jsonHelper.decodeFromString<Map<String, PersistedArtworkEntry>>(content)
+            val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.restore.tmp")
+            tempFile.writeText(content)
+            if (tempFile.exists()) {
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                tempFile.renameTo(cacheFile)
+            }
+            loadFromDisk()
+        } catch (e: Exception) {
+            logcat(throwable = e) { "Failed to import artwork waterfall cache from backup" }
         }
     }
 

@@ -38,6 +38,14 @@ data class BackupAnime(
     @ProtoNumber(505) var seasonNumber: Double = -1.0,
     @ProtoNumber(506) var seasonSourceOrder: Long = 0,
     @ProtoNumber(507) var fetchType: FetchType = FetchType.Episodes,
+    // Chimanew custom artwork & banner framing
+    @ProtoNumber(604) var customBannerUrl: String? = null,
+    @ProtoNumber(605) var excludedBannerSources: List<String> = emptyList(),
+    @ProtoNumber(606) var excludedCoverSources: List<String> = emptyList(),
+    @ProtoNumber(607) var customHeroBannerUrl: String? = null,
+    @ProtoNumber(608) var bannerFocalX: Float = 0f,
+    @ProtoNumber(609) var bannerFocalY: Float = 0f,
+    @ProtoNumber(610) var bannerZoom: Float = 1f,
 ) {
     fun getAnimeImpl(): Anime {
         return Anime.create().copy(

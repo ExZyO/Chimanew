@@ -43,7 +43,7 @@ class PreferenceBackupCreator(
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, *>.toBackupPreferences(): List<BackupPreference> {
         return this
-            .filterKeys { !Preference.isAppState(it) }
+            .filterKeys { !Preference.isAppState(it) && !isPerEntryIdPreferenceKey(it) }
             .mapNotNull { (key, value) ->
                 when (value) {
                     is Int -> BackupPreference(key, IntPreferenceValue(value))
@@ -65,4 +65,30 @@ class PreferenceBackupCreator(
         } else {
             this.filter { !Preference.isPrivate(it.key) }
         }
+
+    companion object {
+        private val PER_ENTRY_ID_PREFIXES = listOf(
+            "pref_chimanew_manga_banner_",
+            "pref_chimanew_manga_hero_banner_",
+            "pref_chimanew_manga_excluded_cover_sources_",
+            "pref_chimanew_manga_excluded_banner_sources_",
+            "pref_chimanew_anime_banner_",
+            "pref_chimanew_anime_hero_banner_",
+            "pref_chimanew_anime_excluded_cover_sources_",
+            "pref_chimanew_anime_excluded_banner_sources_",
+            "pref_chimanew_novel_banner_",
+            "pref_chimanew_novel_hero_banner_",
+            "pref_chimanew_novel_excluded_cover_sources_",
+            "pref_chimanew_novel_excluded_banner_sources_",
+        )
+
+        /**
+         * Per-entry banner URLs, focal/zoom framing, and source exclusions are bound to local
+         * SQLite row IDs that change on fresh restore. Manga & Anime entries carry them inside
+         * BackupManga / BackupAnime instead, so excluding raw ID-bound keys prevents collisions.
+         */
+        fun isPerEntryIdPreferenceKey(key: String): Boolean {
+            return PER_ENTRY_ID_PREFIXES.any { key.startsWith(it) }
+        }
+    }
 }

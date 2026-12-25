@@ -78,8 +78,8 @@ android {
         // EaZy Nuvio+ / Chimanew
         applicationId = "app.chimanew"
 
-        versionCode = releaseVersionCode ?: 20694
-        versionName = releaseVersionName ?: "2.6.94"
+        versionCode = releaseVersionCode ?: 20695
+        versionName = releaseVersionName ?: "2.6.95"
         // KMK <--
 
         // EaZy Nuvio+ / Chimanew: Dynamically extract client ID prefix for Google OAuth callback
@@ -134,9 +134,11 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = if (useRealGitMetadata) "-$commitCount" else "-dev"
             isPseudoLocalesEnabled = providers.gradleProperty("chimahon.pseudoLocales").orNull.toBoolean()
+            // Persistent signing key so Debug APKs update in-place across CI runs without reinstalling
+            signingConfig = signingConfigs.getByName("release")
             // Keep debug BuildConfig stable between builds of the same commit.
             buildConfigField("String", "BUILD_TIME", "\"$lastCommitBuildTime\"")
-            buildConfigField("boolean", "UPDATER_ENABLED", "false")
+            buildConfigField("boolean", "UPDATER_ENABLED", enableUpdater.toString())
             buildConfigField("boolean", "NATIVE_RENDERER_DIAGNOSTICS", nativeDiagnostics.toString())
         }
         val release by getting {
@@ -226,7 +228,8 @@ android {
             isUniversalApk = targetAbi == null
             reset()
             if (targetAbi != null) {
-                include(targetAbi)
+                val abis = targetAbi.split(",").map(String::trim).filter(String::isNotEmpty)
+                include(*abis.toTypedArray())
             } else {
                 include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             }

@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupAnimeHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupAnimeTracking
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupEpisode
+import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import tachiyomi.data.FetchTypeColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -32,6 +33,7 @@ class AnimeRestorer(
     private val updateAnimeInteractor: UpdateAnime = Injekt.get(),
     private val getTracks: GetAnimeTracks = Injekt.get(),
     private val insertTrack: InsertAnimeTrack = Injekt.get(),
+    private val preferences: ChimanewPreferences = Injekt.get(),
 ) {
 
     private val now = ZonedDateTime.now()
@@ -80,6 +82,13 @@ class AnimeRestorer(
                 history = backupAnime.history,
                 tracks = backupAnime.tracking,
                 excludedScanlators = backupAnime.excludedScanlators,
+                customBannerUrl = backupAnime.customBannerUrl,
+                customHeroBannerUrl = backupAnime.customHeroBannerUrl,
+                excludedBannerSources = backupAnime.excludedBannerSources,
+                excludedCoverSources = backupAnime.excludedCoverSources,
+                bannerFocalX = backupAnime.bannerFocalX,
+                bannerFocalY = backupAnime.bannerFocalY,
+                bannerZoom = backupAnime.bannerZoom,
             )
 
             animesQueries.resetIsSyncing()
@@ -204,6 +213,13 @@ class AnimeRestorer(
         history: List<BackupAnimeHistory>,
         tracks: List<BackupAnimeTracking>,
         excludedScanlators: List<String>,
+        customBannerUrl: String? = null,
+        customHeroBannerUrl: String? = null,
+        excludedBannerSources: List<String> = emptyList(),
+        excludedCoverSources: List<String> = emptyList(),
+        bannerFocalX: Float = 0f,
+        bannerFocalY: Float = 0f,
+        bannerZoom: Float = 1f,
     ): Anime {
         restoreCategories(anime, categories, backupCategories)
         restoreEpisodes(anime, episodes)
@@ -211,6 +227,23 @@ class AnimeRestorer(
         restoreHistory(history)
         restoreExcludedScanlators(anime, excludedScanlators)
         updateAnimeInteractor.awaitUpdateFetchInterval(anime, now, currentFetchWindow)
+        if (!customBannerUrl.isNullOrBlank()) {
+            preferences.animeCustomBannerUrl(anime.id).set(customBannerUrl)
+        }
+        if (!customHeroBannerUrl.isNullOrBlank()) {
+            preferences.animeCustomHeroBannerUrl(anime.id).set(customHeroBannerUrl)
+        }
+        if (bannerFocalX != 0f || bannerFocalY != 0f || bannerZoom != 1f) {
+            preferences.animeBannerFocalX(anime.id).set(bannerFocalX)
+            preferences.animeBannerFocalY(anime.id).set(bannerFocalY)
+            preferences.animeBannerZoom(anime.id).set(bannerZoom.coerceIn(1f, 3f))
+        }
+        if (excludedBannerSources.isNotEmpty()) {
+            preferences.animeExcludedBannerSources(anime.id).set(excludedBannerSources.toSet())
+        }
+        if (excludedCoverSources.isNotEmpty()) {
+            preferences.animeExcludedCoverSources(anime.id).set(excludedCoverSources.toSet())
+        }
         return anime
     }
 

@@ -285,6 +285,88 @@ class AnilistCoverRepository(
         logcat { "Cleared AniList persistent disk and memory cache" }
     }
 
+    fun exportCacheJson(): String? {
+        return try {
+            if (cache.isNotEmpty() || malCache.isNotEmpty() || titleCache.isNotEmpty()) {
+                val nonNullArtworks = mutableMapOf<Long, AnilistMediaArtwork>()
+                for ((id, art) in cache) {
+                    if (art !== EMPTY_ARTWORK && (art.bannerUrl != null || art.extraLargeCoverUrl != null || art.romajiTitle != null)) {
+                        nonNullArtworks[id] = art
+                    }
+                }
+                val malIdMap = mutableMapOf<Long, Long>()
+                val unmatchedMals = mutableListOf<Long>()
+                for ((malId, art) in malCache) {
+                    if (art === EMPTY_ARTWORK || (art.bannerUrl == null && art.extraLargeCoverUrl == null && art.romajiTitle == null)) {
+                        unmatchedMals.add(malId)
+                    } else {
+                        val canonicalId = nonNullArtworks.entries.firstOrNull {
+                            it.value === art || (it.value.romajiTitle == art.romajiTitle && it.value.nativeTitle == art.nativeTitle)
+                        }?.key
+                        if (canonicalId != null) {
+                            malIdMap[malId] = canonicalId
+                        } else {
+                            nonNullArtworks[-malId] = art
+                            malIdMap[malId] = -malId
+                        }
+                    }
+                }
+                val titleMap = mutableMapOf<String, Long>()
+                val unmatchedTitles = mutableListOf<String>()
+                for ((title, art) in titleCache) {
+                    if (art === EMPTY_ARTWORK || (art.bannerUrl == null && art.extraLargeCoverUrl == null && art.romajiTitle == null)) {
+                        unmatchedTitles.add(title)
+                    } else {
+                        val canonicalId = nonNullArtworks.entries.firstOrNull {
+                            it.value === art || (it.value.romajiTitle == art.romajiTitle && it.value.nativeTitle == art.nativeTitle)
+                        }?.key
+                        if (canonicalId != null) {
+                            titleMap[title] = canonicalId
+                        } else {
+                            val genId = -(title.hashCode().toLong().let { if (it == 0L) -1L else it })
+                            nonNullArtworks[genId] = art
+                            titleMap[title] = genId
+                        }
+                    }
+                }
+                jsonHelper.encodeToString(
+                    AnilistDiskCache(
+                        byId = nonNullArtworks,
+                        malIdToId = malIdMap,
+                        titleToId = titleMap,
+                        unmatchedMalIds = unmatchedMals,
+                        unmatchedTitles = unmatchedTitles,
+                    ),
+                )
+            } else if (cacheFile.exists()) {
+                cacheFile.readText().takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            logcat(throwable = e) { "Failed to export AniList artwork cache for backup" }
+            null
+        }
+    }
+
+    fun importCacheJson(content: String?) {
+        if (content.isNullOrBlank()) return
+        try {
+            jsonHelper.decodeFromString<AnilistDiskCache>(content)
+            val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.restore.tmp")
+            tempFile.writeText(content)
+            if (tempFile.exists()) {
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                tempFile.renameTo(cacheFile)
+            }
+            loadFromDisk()
+        } catch (e: Exception) {
+            logcat(throwable = e) { "Failed to import AniList artwork cache from backup" }
+        }
+    }
+
     private fun isRateLimited(): Boolean {
         return System.currentTimeMillis() < rateLimitedUntil
     }
@@ -425,12 +507,11 @@ class AnilistCoverRepository(
     suspend fun fetchBatchByMalIds(malIds: List<Long>, isAnime: Boolean = false): Map<Long, AnilistMediaArtwork> {
         val uncached = malIds.distinct().filter { it > 0 && !malCache.containsKey(it) }
         val typeStr = if (isAnime) "ANIME" else "MANGA"
-        if (uncached.isNotEmpty()) {
-            awaitRateLimit()
+        if (uncached.isNotEmpty() && !isRateLimited()) {
             withContext(Dispatchers.IO) {
                 var addedAny = false
-                uncached.chunked(50).forEach { chunk ->
-                    awaitRateLimit()
+                for (chunk in uncached.chunked(50)) {
+                    if (isRateLimited()) break
                     try {
                         val query = """
                             query (${'$'}ids: [Int]) {
@@ -537,12 +618,11 @@ class AnilistCoverRepository(
     suspend fun fetchBatch(remoteIds: List<Long>, isAnime: Boolean = false): Map<Long, AnilistMediaArtwork> {
         val uncached = remoteIds.distinct().filter { !cache.containsKey(it) }
         val typeStr = if (isAnime) "ANIME" else "MANGA"
-        if (uncached.isNotEmpty()) {
-            awaitRateLimit()
+        if (uncached.isNotEmpty() && !isRateLimited()) {
             withContext(Dispatchers.IO) {
                 var addedAny = false
-                uncached.chunked(50).forEach { chunk ->
-                    awaitRateLimit()
+                for (chunk in uncached.chunked(50)) {
+                    if (isRateLimited()) break
                     try {
                         val query = """
                             query (${'$'}ids: [Int]) {

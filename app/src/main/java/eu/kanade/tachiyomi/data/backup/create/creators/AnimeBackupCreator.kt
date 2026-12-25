@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupAnimeHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupEpisode
 import eu.kanade.tachiyomi.data.backup.models.backupAnimeTrackMapper
 import eu.kanade.tachiyomi.data.backup.models.backupEpisodeMapper
+import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import tachiyomi.data.handlers.anime.AnimeDatabaseHandler
 import tachiyomi.domain.category.interactor.GetAnimeCategories
 import tachiyomi.domain.entries.anime.model.Anime
@@ -17,6 +18,7 @@ class AnimeBackupCreator(
     private val handler: AnimeDatabaseHandler = Injekt.get(),
     private val getCategories: GetAnimeCategories = Injekt.get(),
     private val getHistory: GetAnimeHistory = Injekt.get(),
+    private val preferences: ChimanewPreferences = Injekt.get(),
 ) {
 
     suspend operator fun invoke(animes: List<Anime>, options: BackupOptions): List<BackupAnime> {
@@ -25,6 +27,26 @@ class AnimeBackupCreator(
 
     private suspend fun backupAnime(anime: Anime, options: BackupOptions): BackupAnime {
         val animeObject = anime.toBackupAnime()
+
+        if (options.customCovers) {
+            preferences.animeExcludedCoverSources(anime.id).get().takeIf { it.isNotEmpty() }?.let {
+                animeObject.excludedCoverSources = it.toList()
+            }
+        }
+        if (options.customBanners) {
+            preferences.animeCustomBannerUrl(anime.id).get().takeIf { it.isNotBlank() }?.let {
+                animeObject.customBannerUrl = it
+            }
+            preferences.animeCustomHeroBannerUrl(anime.id).get().takeIf { it.isNotBlank() }?.let {
+                animeObject.customHeroBannerUrl = it
+            }
+            preferences.animeExcludedBannerSources(anime.id).get().takeIf { it.isNotEmpty() }?.let {
+                animeObject.excludedBannerSources = it.toList()
+            }
+            animeObject.bannerFocalX = preferences.animeBannerFocalX(anime.id).get()
+            animeObject.bannerFocalY = preferences.animeBannerFocalY(anime.id).get()
+            animeObject.bannerZoom = preferences.animeBannerZoom(anime.id).get()
+        }
 
         animeObject.excludedScanlators = handler.awaitList {
             excluded_anime_scanlatorsQueries.getExcludedScanlatorsByAnimeId(anime.id)

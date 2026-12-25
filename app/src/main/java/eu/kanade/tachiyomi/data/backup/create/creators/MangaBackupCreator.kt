@@ -74,19 +74,29 @@ class MangaBackupCreator(
             mangaObject.customStatus = 0
         }
 
-        // EaZy Nuvio+ / Chimanew: Backup custom banner and artwork exclusions
+        // EaZy Nuvio+ / Chimanew: Backup custom banner, framing, and artwork exclusions
         if (options.customBanners) {
+            val title = manga.ogTitle ?: manga.title
             preferences.mangaCustomBannerUrl(manga.id).get().takeIf { it.isNotBlank() }?.let { banner ->
-                val title = manga.ogTitle ?: manga.title
                 if (eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(banner, title)) {
                     mangaObject.customBannerUrl = banner
                 } else {
                     preferences.mangaCustomBannerUrl(manga.id).delete()
                 }
             }
+            preferences.mangaCustomHeroBannerUrl(manga.id).get().takeIf { it.isNotBlank() }?.let { heroBanner ->
+                if (eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(heroBanner, title)) {
+                    mangaObject.customHeroBannerUrl = heroBanner
+                } else {
+                    preferences.mangaCustomHeroBannerUrl(manga.id).delete()
+                }
+            }
             preferences.mangaExcludedBannerSources(manga.id).get().takeIf { it.isNotEmpty() }?.let {
                 mangaObject.excludedBannerSources = it.toList()
             }
+            mangaObject.bannerFocalX = preferences.mangaBannerFocalX(manga.id).get()
+            mangaObject.bannerFocalY = preferences.mangaBannerFocalY(manga.id).get()
+            mangaObject.bannerZoom = preferences.mangaBannerZoom(manga.id).get()
         }
 
         // SY -->

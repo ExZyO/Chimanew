@@ -127,8 +127,12 @@ class MangaRestorer(
                 customManga = backupManga.getCustomMangaInfo(),
                 // SY <--
                 customBannerUrl = backupManga.customBannerUrl,
+                customHeroBannerUrl = backupManga.customHeroBannerUrl,
                 excludedBannerSources = backupManga.excludedBannerSources,
                 excludedCoverSources = backupManga.excludedCoverSources,
+                bannerFocalX = backupManga.bannerFocalX,
+                bannerFocalY = backupManga.bannerFocalY,
+                bannerZoom = backupManga.bannerZoom,
             )
 
             if (isSync) {
@@ -376,8 +380,12 @@ class MangaRestorer(
         customManga: CustomMangaInfo?,
         // SY <--
         customBannerUrl: String? = null,
+        customHeroBannerUrl: String? = null,
         excludedBannerSources: List<String> = emptyList(),
         excludedCoverSources: List<String> = emptyList(),
+        bannerFocalX: Float = 0f,
+        bannerFocalY: Float = 0f,
+        bannerZoom: Float = 1f,
     ): Manga {
         restoreCategories(manga, categories, backupCategories)
         restoreChapters(manga, chapters)
@@ -391,6 +399,12 @@ class MangaRestorer(
         restoreEditedInfo(customManga?.copy(id = manga.id))
         // SY <--
         restoreCustomBanner(manga, customBannerUrl)
+        restoreCustomHeroBanner(manga, customHeroBannerUrl)
+        if (bannerFocalX != 0f || bannerFocalY != 0f || bannerZoom != 1f) {
+            preferences.mangaBannerFocalX(manga.id).set(bannerFocalX)
+            preferences.mangaBannerFocalY(manga.id).set(bannerFocalY)
+            preferences.mangaBannerZoom(manga.id).set(bannerZoom.coerceIn(1f, 3f))
+        }
         if (excludedBannerSources.isNotEmpty()) {
             preferences.mangaExcludedBannerSources(manga.id).set(excludedBannerSources.toSet())
         }
@@ -644,6 +658,20 @@ class MangaRestorer(
         if (currentBanner != bannerUrl) {
             preferences.mangaCustomBannerUrl(manga.id).set(bannerUrl)
             context.imageLoader.memoryCache?.clear()
+            ChimanewHomeScreenModel.triggerRefresh()
+        }
+    }
+
+    private fun restoreCustomHeroBanner(manga: Manga, heroBannerUrl: String?) {
+        if (heroBannerUrl.isNullOrBlank()) return
+        val title = manga.ogTitle ?: manga.title
+        if (!eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(heroBannerUrl, title)) {
+            preferences.mangaCustomHeroBannerUrl(manga.id).delete()
+            return
+        }
+        val currentBanner = preferences.mangaCustomHeroBannerUrl(manga.id).get()
+        if (currentBanner != heroBannerUrl) {
+            preferences.mangaCustomHeroBannerUrl(manga.id).set(heroBannerUrl)
             ChimanewHomeScreenModel.triggerRefresh()
         }
     }

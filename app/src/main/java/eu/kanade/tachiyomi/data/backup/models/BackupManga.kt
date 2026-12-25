@@ -55,6 +55,10 @@ class BackupManga(
     @ProtoNumber(604) var customBannerUrl: String? = null,
     @ProtoNumber(605) var excludedBannerSources: List<String> = emptyList(),
     @ProtoNumber(606) var excludedCoverSources: List<String> = emptyList(),
+    @ProtoNumber(607) var customHeroBannerUrl: String? = null,
+    @ProtoNumber(608) var bannerFocalX: Float = 0f,
+    @ProtoNumber(609) var bannerFocalY: Float = 0f,
+    @ProtoNumber(610) var bannerZoom: Float = 1f,
 
     // J2K specific values
     @ProtoNumber(800) var customTitle: String? = null,

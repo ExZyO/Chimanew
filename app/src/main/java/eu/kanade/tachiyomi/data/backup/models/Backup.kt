@@ -63,4 +63,8 @@ data class Backup(
     @ProtoNumber(710) var backupMangaStats: List<com.canopus.chimareader.data.MangaStats> = emptyList(),
     @ProtoNumber(711) var backupAnkiStats: List<com.canopus.chimareader.data.AnkiStats> = emptyList(),
     // Chimahon <--
+
+    // Chimanew artwork metadata caches (lightweight URL & rating indexes)
+    @ProtoNumber(720) var backupArtworkWaterfallCacheJson: String? = null,
+    @ProtoNumber(721) var backupAnilistTitleCacheJson: String? = null,
 )

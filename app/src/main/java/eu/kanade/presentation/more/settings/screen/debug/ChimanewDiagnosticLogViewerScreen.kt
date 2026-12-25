@@ -63,6 +63,9 @@ class ChimanewDiagnosticLogViewerScreen : Screen() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
 
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            ChimanewDiagnostics.refreshEntriesFlow()
+        }
         val allLogs by ChimanewDiagnostics.entriesFlow.collectAsState()
         var searchQuery by remember { mutableStateOf("") }
         var isSearching by remember { mutableStateOf(false) }

@@ -82,9 +82,8 @@ class GetApplicationRelease(
             // tagged as something like "r1234"
             newVersion.toIntOrNull()?.let { it > commitCount } ?: false
         } else {
-            // Release builds: based on releases in "chimahon/chimahon" repo
-            // tagged as something like "v0.1.2"
-            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
+            // Release & Debug builds: compare clean semver (strip any -dev or -commitCount suffix)
+            val oldVersion = versionName.substringBefore('-').replace("[^\\d.]".toRegex(), "")
 
             val newSemVer = parseSemVerParts(newVersion)
             val oldSemVer = parseSemVerParts(oldVersion)
@@ -121,6 +120,8 @@ class GetApplicationRelease(
         val repository: String,
         /** Force check for new update */
         val forceCheck: Boolean = false,
+        /** If current version is Debug build (auto-updates with latest debug APK) */
+        val isDebug: Boolean = false,
     )
 
     sealed interface Result {

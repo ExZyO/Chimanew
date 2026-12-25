@@ -109,7 +109,8 @@ object ChimanewDebugWatchdog {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             threadPolicyBuilder.penaltyListener(watchdogExecutor) { violation ->
                 val summary = formatViolation(violation)
-                ChimanewDiagnostics.logHealth("StrictModeThread", summary, violation)
+                // penaltyLog() already emits the full stack trace to logcat; keep Diagnostics lean in RAM
+                ChimanewDiagnostics.logHealth("StrictModeThread", summary, null)
             }
         }
         StrictMode.setThreadPolicy(threadPolicyBuilder.build())
@@ -125,7 +126,7 @@ object ChimanewDebugWatchdog {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             vmPolicyBuilder.penaltyListener(watchdogExecutor) { violation ->
                 val summary = formatViolation(violation)
-                ChimanewDiagnostics.logHealth("StrictModeVm", summary, violation)
+                ChimanewDiagnostics.logHealth("StrictModeVm", summary, null)
             }
         }
         StrictMode.setVmPolicy(vmPolicyBuilder.build())

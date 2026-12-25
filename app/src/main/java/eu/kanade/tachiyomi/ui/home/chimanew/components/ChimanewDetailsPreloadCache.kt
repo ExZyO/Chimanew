@@ -92,7 +92,7 @@ data class PreloadedAnimeDetails(
  * 2. MangaScreenModel / AnimeScreenModel initialize synchronously to State.Success on Frame 0 (zero loading flash).
  */
 object ChimanewDetailsPreloadCache {
-    private const val MAX_ENTRIES = 12
+    private const val MAX_ENTRIES = 6
     private const val FRESHNESS_TTL_MS = 45_000L
 
     private val mangaCache = LruCache<Long, PreloadedMangaDetails>(MAX_ENTRIES)

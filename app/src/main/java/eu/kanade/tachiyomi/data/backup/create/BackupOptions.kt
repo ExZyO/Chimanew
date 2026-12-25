@@ -114,13 +114,13 @@ data class BackupOptions(
                 label = MR.strings.custom_covers,
                 getter = BackupOptions::customCovers,
                 setter = { options, enabled -> options.copy(customCovers = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.animeEntries },
             ),
             Entry(
                 label = MR.strings.custom_banners,
                 getter = BackupOptions::customBanners,
                 setter = { options, enabled -> options.copy(customBanners = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.animeEntries },
             ),
             Entry(
                 // KMK-->
