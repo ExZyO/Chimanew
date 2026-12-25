@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,14 +24,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.outlined.AttachMoney
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState as collectFlowAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -46,6 +64,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -59,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -66,13 +86,18 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
+import eu.kanade.presentation.manga.components.CommunityRatingBadge
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
+import eu.kanade.tachiyomi.ui.home.chimanew.data.CommunityRating
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -92,7 +117,7 @@ data class SiblingEntryPreview(
 
 /**
  * Lightweight ordered sibling-entry list captured when opening Details from Home or Library.
- * Enables OmniTrack-style bilateral full-screen sliding between entries with live sibling previews.
+ * Enables OmniTrack-style bilateral full-screen sliding between entries with live preloaded sibling previews.
  */
 object ChimanewDetailsNavigationContext {
     @Volatile
@@ -147,10 +172,20 @@ object ChimanewDetailsNavigationContext {
 }
 
 private data class ResolvedSiblingArt(
-    val bannerUrl: String?,
-    val coverUrl: String?,
+    val bannerModel: Any?,
+    val coverModel: Any?,
     val backdropModel: Any?,
     val backdropKey: String?,
+    val title: String,
+    val author: String?,
+    val status: Long,
+    val sourceName: String?,
+    val favorite: Boolean,
+    val trackingCount: Int,
+    val description: String?,
+    val genres: List<String>,
+    val countLabel: String?,
+    val communityRatings: List<CommunityRating>,
 )
 
 private fun resolveSiblingArt(
@@ -162,11 +197,27 @@ private fun resolveSiblingArt(
     detailsBackdropArtwork: Int,
     detailsAllowCoverFallback: Boolean,
 ): ResolvedSiblingArt {
-    val lookupTitle = entry.ogTitle?.takeIf { it.isNotBlank() } ?: entry.title
+    val preloadedManga = if (entry.mediaType == MEDIA_TYPE_MANGA) {
+        ChimanewDetailsPreloadCache.getManga(entry.id)
+    } else null
+    val preloadedAnime = if (entry.mediaType == MEDIA_TYPE_ANIME) {
+        ChimanewDetailsPreloadCache.getAnime(entry.id)
+    } else null
+
+    val resolvedTitle = preloadedManga?.manga?.title
+        ?: preloadedAnime?.anime?.title
+        ?: entry.title
+    val lookupTitle = preloadedManga?.manga?.ogTitle?.takeIf { it.isNotBlank() }
+        ?: preloadedAnime?.anime?.ogTitle?.takeIf { it.isNotBlank() }
+        ?: entry.ogTitle?.takeIf { it.isNotBlank() }
+        ?: resolvedTitle
+
     val cached = if (lookupTitle.isNotBlank()) {
         waterfallRepo.getCached(
             title = lookupTitle,
-            defaultCoverUrl = entry.thumbnailUrl,
+            defaultCoverUrl = preloadedManga?.manga?.thumbnailUrl
+                ?: preloadedAnime?.anime?.thumbnailUrl
+                ?: entry.thumbnailUrl,
             mangaId = entry.id,
             mediaType = entry.mediaType,
         )
@@ -192,39 +243,69 @@ private fun resolveSiblingArt(
             (lookupTitle.isBlank() || ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, lookupTitle))
     }
 
-    val effectiveCover = if (useAnilistArtwork && !cached?.posterUrl.isNullOrBlank()) {
-        cached!!.posterUrl!!
-    } else {
-        entry.thumbnailUrl
+    // Match MangaInfoBox / AnimeInfoHeader cover resolution 1:1 (respecting local custom covers!)
+    val effectiveCoverModel: Any? = when {
+        preloadedManga != null -> ChimanewDetailsPreloadCache.resolveExactMangaCoverModel(preloadedManga, useAnilistArtwork)
+        preloadedAnime != null -> preloadedAnime.anime
+        useAnilistArtwork && !cached?.posterUrl.isNullOrBlank() -> cached!!.posterUrl!!
+        else -> entry.thumbnailUrl
     }
 
-    val effectiveBanner = when {
+    val effectiveBannerModel: Any? = when {
         isBannerDisabled -> null
-        customBanner.equals("COVER", ignoreCase = true) -> effectiveCover
+        customBanner.equals("COVER", ignoreCase = true) -> preloadedManga?.manga ?: preloadedAnime?.anime ?: effectiveCoverModel
         validCustomBanner != null -> validCustomBanner
         !entry.bannerUrl.isNullOrBlank() -> entry.bannerUrl
         useAnilistArtwork && !cached?.bannerUrl.isNullOrBlank() -> cached!!.bannerUrl!!
-        detailsAllowCoverFallback -> effectiveCover
+        detailsAllowCoverFallback -> effectiveCoverModel
         else -> null
     }
 
-    val backdropModel: Any? = effectiveBanner ?: effectiveCover
-    val backdropKey = (backdropModel as? String) ?: "sibling_${entry.mediaType}_${entry.id}_${entry.coverLastModified}"
+    val backdropModel: Any? = effectiveBannerModel ?: effectiveCoverModel
+    val backdropKey = (backdropModel as? String) ?: when (entry.mediaType) {
+        MEDIA_TYPE_ANIME -> "anime_cover_${entry.id}_${preloadedAnime?.anime?.coverLastModified ?: entry.coverLastModified}"
+        else -> "manga_cover_${entry.id}_${preloadedManga?.manga?.coverLastModified ?: entry.coverLastModified}"
+    }
+
+    val countLabel = when {
+        preloadedManga != null -> {
+            val count = preloadedManga.chapters.size
+            if (count == 1) "1 chapter" else "$count chapters"
+        }
+        preloadedAnime != null -> {
+            val count = preloadedAnime.episodes.size
+            if (count == 1) "1 episode" else "$count episodes"
+        }
+        else -> null
+    }
+
     return ResolvedSiblingArt(
-        bannerUrl = effectiveBanner,
-        coverUrl = effectiveCover,
+        bannerModel = effectiveBannerModel,
+        coverModel = effectiveCoverModel,
         backdropModel = backdropModel,
         backdropKey = backdropKey,
+        title = resolvedTitle,
+        author = preloadedManga?.manga?.author ?: preloadedAnime?.anime?.author ?: entry.author,
+        status = preloadedManga?.manga?.status ?: preloadedAnime?.anime?.status ?: 0L,
+        sourceName = preloadedManga?.source?.name ?: preloadedAnime?.source?.name,
+        favorite = preloadedManga?.manga?.favorite ?: preloadedAnime?.anime?.favorite ?: false,
+        trackingCount = preloadedManga?.trackingCount ?: preloadedAnime?.trackingCount ?: 0,
+        description = preloadedManga?.manga?.description ?: preloadedAnime?.anime?.description,
+        genres = preloadedManga?.manga?.genre.orEmpty().ifEmpty { preloadedAnime?.anime?.genre.orEmpty() },
+        countLabel = countLabel,
+        communityRatings = preloadedManga?.communityRatings?.takeIf { it.isNotEmpty() }
+            ?: preloadedAnime?.communityRatings?.takeIf { it.isNotEmpty() }
+            ?: cached?.ratings.orEmpty(),
     )
 }
 
 /**
  * OmniTrack-style full-screen bilateral swipe container for Details pages.
- * - Slides the entire current Details screen 1:1 with the finger (zero pills!).
- * - Simultaneously slides the live adjacent sibling preview in from left or right with subtle depth scaling.
+ * - Preloads full adjacent sibling metadata, chapters/episodes, exact covers, banners, and blurred backdrops
+ *   into [ChimanewDetailsPreloadCache] so dragging & releasing hands off seamlessly with zero flash or skeleton bars.
+ * - Slides the entire current Details screen 1:1 with the finger (zero pills).
  * - When chapter/episode swipe actions are enabled ([fullScreenGestureEnabled] == false), horizontal drags
- *   are ONLY intercepted above [safeHeaderBottomPxProvider] (banner, cover, title, action row, description)
- *   so chapter/episode row swipes remain 100% untouched and can never be triggered accidentally.
+ *   are ONLY intercepted above [safeHeaderBottomPxProvider] so chapter/episode row swipes remain untouched.
  */
 @Composable
 fun DetailsBilateralSwipeContainer(
@@ -257,30 +338,72 @@ fun DetailsBilateralSwipeContainer(
     val detailsPageLayout by chimanewPreferences.detailsPageLayout().collectAsState()
     val detailsBackdropArtwork by chimanewPreferences.detailsBackdropArtwork().collectAsState()
     val detailsAllowCoverFallback by chimanewPreferences.detailsAllowCoverFallback().collectAsState()
+    val showRatingsInDetails by chimanewPreferences.showRatingsInDetails().collectAsState()
+    val showCommunityRatings by chimanewPreferences.showCommunityRatings().collectAsState()
+    val communityRatingFormat by chimanewPreferences.communityRatingFormat().collectAsState()
 
-    val prevArt = remember(previousEntry, backgroundMode, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback) {
+    val preloadRevision by ChimanewDetailsPreloadCache.revision.collectFlowAsState()
+
+    // Full background preloading of prev + next siblings (SQLite metadata + chapters + exact cover + banner + backdrop)
+    LaunchedEffect(currentEntryId, previousEntry?.id, nextEntry?.id, backgroundMode) {
+        previousEntry?.let { prev ->
+            launch {
+                if (prev.mediaType == MEDIA_TYPE_ANIME) {
+                    ChimanewDetailsPreloadCache.preloadAnime(context, prev.id)
+                } else {
+                    ChimanewDetailsPreloadCache.preloadManga(context, prev.id)
+                }
+            }
+        }
+        nextEntry?.let { next ->
+            launch {
+                if (next.mediaType == MEDIA_TYPE_ANIME) {
+                    ChimanewDetailsPreloadCache.preloadAnime(context, next.id)
+                } else {
+                    ChimanewDetailsPreloadCache.preloadManga(context, next.id)
+                }
+            }
+        }
+    }
+
+    val prevArt = remember(
+        previousEntry,
+        preloadRevision,
+        backgroundMode,
+        useAnilistArtwork,
+        detailsPageLayout,
+        detailsBackdropArtwork,
+        detailsAllowCoverFallback,
+    ) {
         previousEntry?.let {
             resolveSiblingArt(it, chimanewPreferences, waterfallRepo, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback)
         }
     }
-    val nextArt = remember(nextEntry, backgroundMode, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback) {
+    val nextArt = remember(
+        nextEntry,
+        preloadRevision,
+        backgroundMode,
+        useAnilistArtwork,
+        detailsPageLayout,
+        detailsBackdropArtwork,
+        detailsAllowCoverFallback,
+    ) {
         nextEntry?.let {
             resolveSiblingArt(it, chimanewPreferences, waterfallRepo, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback)
         }
     }
 
-    // Pre-warm blurred sibling backdrops AND Coil RAM cache (wide banners + covers)
-    // so dragging and committing onto an adjacent sibling renders on Frame 0 with zero flash or late pop-in.
-    LaunchedEffect(prevArt?.backdropModel, prevArt?.bannerUrl, prevArt?.coverUrl, nextArt?.backdropModel, nextArt?.bannerUrl, nextArt?.coverUrl, backgroundMode) {
+    // Immediate fallback image warm-up even before SQLite preload completes
+    LaunchedEffect(prevArt?.backdropModel, prevArt?.bannerModel, prevArt?.coverModel, nextArt?.backdropModel, nextArt?.bannerModel, nextArt?.coverModel, backgroundMode) {
         val loader = SingletonImageLoader.get(context)
         val (bannerW, bannerH) = computeHeroBannerBoundsPx(context, 380)
 
         fun warmSiblingImages(art: ResolvedSiblingArt?) {
             if (art == null) return
-            art.bannerUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            art.bannerModel?.let { model ->
                 loader.enqueue(
                     ImageRequest.Builder(context)
-                        .data(url)
+                        .data(model)
                         .size(bannerW, bannerH)
                         .scale(Scale.FILL)
                         .precision(Precision.INEXACT)
@@ -289,10 +412,10 @@ fun DetailsBilateralSwipeContainer(
                         .build(),
                 )
             }
-            art.coverUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            art.coverModel?.let { model ->
                 loader.enqueue(
                     ImageRequest.Builder(context)
-                        .data(url)
+                        .data(model)
                         .allowHardware(true)
                         .crossfade(false)
                         .build(),
@@ -339,6 +462,8 @@ fun DetailsBilateralSwipeContainer(
             derivedStateOf { animatableOffsetX.value < -0.5f }
         }
 
+        val effectiveRatingFormat = if (showCommunityRatings && showRatingsInDetails) communityRatingFormat else -1
+
         // 1. PREVIOUS SIBLING PREVIEW (slides smoothly in from the left)
         if (previousEntry != null && prevArt != null && showPrevPreview) {
             Box(
@@ -357,6 +482,7 @@ fun DetailsBilateralSwipeContainer(
                     entry = previousEntry,
                     art = prevArt,
                     backgroundMode = backgroundMode,
+                    communityRatingFormat = effectiveRatingFormat,
                 )
             }
         }
@@ -379,6 +505,7 @@ fun DetailsBilateralSwipeContainer(
                     entry = nextEntry,
                     art = nextArt,
                     backgroundMode = backgroundMode,
+                    communityRatingFormat = effectiveRatingFormat,
                 )
             }
         }
@@ -394,7 +521,6 @@ fun DetailsBilateralSwipeContainer(
                         if (!latestFullScreenEnabled) {
                             val headerLimitY = latestSafeHeaderBottomPx()
                             if (down.position.y >= headerLimitY) {
-                                // Touch started inside the chapter/episode list: yield 100% to chapter swipe actions
                                 return@awaitEachGesture
                             }
                         }
@@ -498,8 +624,7 @@ fun DetailsBilateralSwipeContainer(
 }
 
 /**
- * Seamless zero-flash placeholder shown while MangaScreenModel / AnimeScreenModel loads from SQLite
- * right after a bilateral sibling swipe or direct launch from Home/Library.
+ * Seamless zero-flash fallback host shown only if a Details screen is opened before preload finishes.
  */
 @Composable
 fun SiblingDetailPreviewHost(
@@ -512,8 +637,20 @@ fun SiblingDetailPreviewHost(
     val detailsPageLayout by chimanewPreferences.detailsPageLayout().collectAsState()
     val detailsBackdropArtwork by chimanewPreferences.detailsBackdropArtwork().collectAsState()
     val detailsAllowCoverFallback by chimanewPreferences.detailsAllowCoverFallback().collectAsState()
+    val showRatingsInDetails by chimanewPreferences.showRatingsInDetails().collectAsState()
+    val showCommunityRatings by chimanewPreferences.showCommunityRatings().collectAsState()
+    val communityRatingFormat by chimanewPreferences.communityRatingFormat().collectAsState()
+    val preloadRevision by ChimanewDetailsPreloadCache.revision.collectFlowAsState()
 
-    val art = remember(entry, backgroundMode, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback) {
+    val art = remember(
+        entry,
+        preloadRevision,
+        backgroundMode,
+        useAnilistArtwork,
+        detailsPageLayout,
+        detailsBackdropArtwork,
+        detailsAllowCoverFallback,
+    ) {
         resolveSiblingArt(entry, chimanewPreferences, waterfallRepo, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback)
     }
 
@@ -521,6 +658,7 @@ fun SiblingDetailPreviewHost(
         entry = entry,
         art = art,
         backgroundMode = backgroundMode,
+        communityRatingFormat = if (showCommunityRatings && showRatingsInDetails) communityRatingFormat else -1,
     )
 }
 
@@ -529,6 +667,7 @@ private fun SiblingDetailPreviewCard(
     entry: SiblingEntryPreview,
     art: ResolvedSiblingArt,
     backgroundMode: Int,
+    communityRatingFormat: Int,
 ) {
     val context = LocalContext.current
     val backgroundColor = MaterialTheme.colorScheme.background
@@ -546,7 +685,7 @@ private fun SiblingDetailPreviewCard(
             }
             1 -> {
                 CoverGlowBox(
-                    model = art.coverUrl ?: art.backdropModel,
+                    model = art.coverModel ?: art.backdropModel,
                     cacheKey = art.backdropKey,
                     modifier = Modifier.fillMaxSize(),
                 ) {}
@@ -561,7 +700,7 @@ private fun SiblingDetailPreviewCard(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!art.bannerUrl.isNullOrBlank()) {
+            if (art.bannerModel != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -570,7 +709,7 @@ private fun SiblingDetailPreviewCard(
                 ) {
                     val (bannerW, bannerH) = remember(context) { computeHeroBannerBoundsPx(context, 380) }
                     val boundedBannerReq = rememberBoundedArtworkRequest(
-                        model = art.bannerUrl,
+                        model = art.bannerModel,
                         widthPx = bannerW,
                         heightPx = bannerH,
                         scale = Scale.FILL,
@@ -578,7 +717,7 @@ private fun SiblingDetailPreviewCard(
                         crossfade = false,
                     )
                     AsyncImage(
-                        model = boundedBannerReq ?: art.bannerUrl,
+                        model = boundedBannerReq ?: art.bannerModel,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -616,7 +755,7 @@ private fun SiblingDetailPreviewCard(
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(art.coverUrl)
+                            .data(art.coverModel)
                             .crossfade(false)
                             .build(),
                         contentDescription = null,
@@ -631,12 +770,12 @@ private fun SiblingDetailPreviewCard(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(bottom = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .padding(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        if (entry.title.isNotBlank()) {
+                        if (art.title.isNotBlank()) {
                             Text(
-                                text = entry.title,
+                                text = art.title,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -644,13 +783,37 @@ private fun SiblingDetailPreviewCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (!entry.author.isNullOrBlank()) {
-                            Text(
-                                text = entry.author,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        if (!art.author.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = art.author,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (communityRatingFormat >= 0 && art.communityRatings.isNotEmpty()) {
+                            CommunityRatingBadge(
+                                ratings = art.communityRatings,
+                                format = communityRatingFormat,
+                            )
+                        }
+                        if (!art.sourceName.isNullOrBlank()) {
+                            SiblingStatusSourceLine(
+                                status = art.status,
+                                sourceName = art.sourceName,
+                                isAnime = entry.mediaType == MEDIA_TYPE_ANIME,
                             )
                         }
                     }
@@ -663,12 +826,12 @@ private fun SiblingDetailPreviewCard(
                         .statusBarsPadding()
                         .padding(top = 72.dp, start = 24.dp, end = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val coverShape = RoundedCornerShape(14.dp)
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(art.coverUrl)
+                            .data(art.coverModel)
                             .crossfade(false)
                             .build(),
                         contentDescription = null,
@@ -680,9 +843,9 @@ private fun SiblingDetailPreviewCard(
                             .clip(coverShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                     )
-                    if (entry.title.isNotBlank()) {
+                    if (art.title.isNotBlank()) {
                         Text(
-                            text = entry.title,
+                            text = art.title,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -691,9 +854,9 @@ private fun SiblingDetailPreviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (!entry.author.isNullOrBlank()) {
+                    if (!art.author.isNullOrBlank()) {
                         Text(
-                            text = entry.author,
+                            text = art.author,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -701,43 +864,176 @@ private fun SiblingDetailPreviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (communityRatingFormat >= 0 && art.communityRatings.isNotEmpty()) {
+                        CommunityRatingBadge(
+                            ratings = art.communityRatings,
+                            format = communityRatingFormat,
+                        )
+                    }
+                    if (!art.sourceName.isNullOrBlank()) {
+                        SiblingStatusSourceLine(
+                            status = art.status,
+                            sourceName = art.sourceName,
+                            isAnime = entry.mediaType == MEDIA_TYPE_ANIME,
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            // Real preloaded Action Row + Description + Genre Tags + Chapter Count (zero ugly skeleton bars!)
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val mutedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
 
-            // Subtle placeholder lines below header so preview feels like a complete Details screen
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+                SiblingPreviewActionIcon(
+                    label = if (art.favorite) "In library" else "Add to library",
+                    icon = if (art.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    tint = if (art.favorite) primaryColor else mutedColor,
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.76f)
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                SiblingPreviewActionIcon(
+                    label = if (art.trackingCount > 0) "${art.trackingCount} trackers" else "Tracking",
+                    icon = if (art.trackingCount > 0) Icons.Outlined.Done else Icons.Outlined.Sync,
+                    tint = if (art.trackingCount > 0) primaryColor else mutedColor,
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
-                    )
+                SiblingPreviewActionIcon(
+                    label = "WebView",
+                    icon = Icons.Outlined.Public,
+                    tint = primaryColor,
+                )
+            }
+
+            if (!art.description.isNullOrBlank()) {
+                Text(
+                    text = art.description.trim(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .let { if (isTransparentCanvas) it.featherCollapsedDescription(fadeRatio = 0.45f) else it },
+                )
+            }
+
+            if (art.genres.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    art.genres.take(4).forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
+
+            if (!art.countLabel.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = art.countLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun SiblingStatusSourceLine(
+    status: Long,
+    sourceName: String,
+    isAnime: Boolean,
+) {
+    val (icon, label) = if (isAnime) {
+        when (status) {
+            SAnime.ONGOING.toLong() -> Icons.Outlined.Schedule to "Ongoing"
+            SAnime.COMPLETED.toLong() -> Icons.Outlined.DoneAll to "Completed"
+            SAnime.LICENSED.toLong() -> Icons.Outlined.AttachMoney to "Licensed"
+            SAnime.PUBLISHING_FINISHED.toLong() -> Icons.Outlined.Done to "Finished"
+            SAnime.CANCELLED.toLong() -> Icons.Outlined.Close to "Cancelled"
+            SAnime.ON_HIATUS.toLong() -> Icons.Outlined.Pause to "On hiatus"
+            else -> Icons.Outlined.Block to "Unknown"
+        }
+    } else {
+        when (status) {
+            SManga.ONGOING.toLong() -> Icons.Outlined.Schedule to "Ongoing"
+            SManga.COMPLETED.toLong() -> Icons.Outlined.DoneAll to "Completed"
+            SManga.LICENSED.toLong() -> Icons.Outlined.AttachMoney to "Licensed"
+            SManga.PUBLISHING_FINISHED.toLong() -> Icons.Outlined.Done to "Finished"
+            SManga.CANCELLED.toLong() -> Icons.Outlined.Close to "Cancelled"
+            SManga.ON_HIATUS.toLong() -> Icons.Outlined.Pause to "On hiatus"
+            else -> Icons.Outlined.Block to "Unknown"
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.alpha(0.78f),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = "$label • $sourceName",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SiblingPreviewActionIcon(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

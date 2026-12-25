@@ -58,13 +58,8 @@ fun ChimanewVisualOptionTile(
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "visualOptionBorder",
-    )
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) accent.copy(alpha = 0.12f) else surfaceColor.copy(alpha = 0.55f),
+        targetValue = if (isSelected) accent.copy(alpha = 0.14f) else surfaceColor.copy(alpha = 0.55f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "visualOptionBg",
     )
@@ -73,10 +68,16 @@ fun ChimanewVisualOptionTile(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
-            .border(
-                width = if (isSelected) 1.5.dp else 0.8.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(12.dp),
+            .then(
+                if (isSelected) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = accent,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                } else {
+                    Modifier
+                },
             )
             .clickable(onClick = onClick)
             .padding(9.dp),
@@ -87,8 +88,7 @@ fun ChimanewVisualOptionTile(
                 .fillMaxWidth()
                 .height(previewHeight)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF0A0A0E))
-                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)),
+                .background(Color(0xFF0A0A0E)),
         ) {
             preview()
             if (isSelected) {
@@ -630,13 +630,6 @@ fun HeroStyleWireframe(
                     topLeft = Offset(pad, h * 0.52f),
                     size = Size(w - pad * 2, h * 0.38f),
                     cornerRadius = CornerRadius(5.dp.toPx()),
-                )
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.32f),
-                    topLeft = Offset(pad, h * 0.52f),
-                    size = Size(w - pad * 2, h * 0.38f),
-                    cornerRadius = CornerRadius(5.dp.toPx()),
-                    style = Stroke(width = 0.8.dp.toPx()),
                 )
             }
             5 -> {

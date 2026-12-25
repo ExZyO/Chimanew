@@ -69,6 +69,7 @@ import androidx.compose.ui.util.fastMap
 import cafe.adriel.voyager.navigator.LocalNavigator
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.RelatedMangaTitle
@@ -550,12 +551,13 @@ private fun MangaScreenSmallImpl(
             val isFirstItemVisible by remember {
                 derivedStateOf { chapterListState.firstVisibleItemIndex == 0 }
             }
-            val topBarScrollProgress by remember {
+            val heroCollapsePx = with(LocalDensity.current) { 220.dp.toPx() }
+            val topBarScrollProgress by remember(heroCollapsePx) {
                 derivedStateOf {
                     if (chapterListState.firstVisibleItemIndex > 0) {
                         1f
                     } else {
-                        ((chapterListState.firstVisibleItemScrollOffset - 80f) / 160f).coerceIn(0f, 1f)
+                        ((chapterListState.firstVisibleItemScrollOffset - heroCollapsePx) / (heroCollapsePx * 0.45f)).coerceIn(0f, 1f)
                     }
                 }
             }
@@ -933,9 +935,11 @@ private fun DetailsCinematicBackgroundContainer(
                 ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, mangaTitle)
         }
     }
+    val hasCustomCover = remember(manga.id, manga.coverLastModified) { manga.hasCustomCover() }
     val backdropModel: Any = when {
         validCustomBanner != null -> validCustomBanner
         useAnilistArtwork && !cachedArtwork?.bannerUrl.isNullOrBlank() -> cachedArtwork!!.bannerUrl!!
+        hasCustomCover -> manga
         useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank() -> cachedArtwork!!.posterUrl!!
         else -> manga
     }
@@ -961,7 +965,9 @@ private fun DetailsCinematicBackgroundContainer(
         }
         1 -> {
             // Ambient Glow: smooth multi-stop color aura extracted from cover art
-            val coverModel: Any = if (useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank()) {
+            val coverModel: Any = if (hasCustomCover) {
+                manga
+            } else if (useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank()) {
                 cachedArtwork!!.posterUrl!!
             } else {
                 manga

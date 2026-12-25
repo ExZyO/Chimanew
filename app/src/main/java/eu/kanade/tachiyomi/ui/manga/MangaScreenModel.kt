@@ -67,6 +67,7 @@ import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import eu.kanade.tachiyomi.ui.manga.RelatedManga.Companion.isLoading
 import eu.kanade.tachiyomi.ui.manga.RelatedManga.Companion.removeDuplicates
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache
 import eu.kanade.tachiyomi.ui.manga.RelatedManga.Companion.sorted
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
@@ -324,6 +325,38 @@ class MangaScreenModel(
     }
 
     init {
+        // Seed Frame-0 State.Success synchronously from sibling preload cache so bilateral Details swipes
+        // land directly on the live Details screen with zero Loading flash or late pop-in.
+        ChimanewDetailsPreloadCache.getManga(mangaId)?.let { preloaded ->
+            val preloadedChapterItems = preloaded.chapters.toChapterListItems(preloaded.manga, preloaded.mergedData)
+            mutableState.value = State.Success(
+                manga = preloaded.manga,
+                source = preloaded.source,
+                isFromSource = isFromSource,
+                chapters = preloadedChapterItems,
+                availableScanlators = preloaded.availableScanlators.toImmutableSet(),
+                excludedScanlators = preloaded.excludedScanlators.toImmutableSet(),
+                trackingCount = preloaded.trackingCount,
+                hasLoggedInTrackers = preloaded.hasLoggedInTrackers,
+                isRefreshingData = false,
+                dialog = null,
+                hideMissingChapters = libraryPreferences.hideMissingChapters().get(),
+                showRecommendationsInOverflow = uiPreferences.recommendsInOverflow().get(),
+                showMergeInOverflow = uiPreferences.mergeInOverflow().get(),
+                showMergeWithAnother = smartSearched,
+                mergedData = preloaded.mergedData,
+                meta = raiseMetadata(preloaded.flatMetadata, preloaded.source),
+                pagePreviewsState = if (preloaded.source.getMainSource() is PagePreviewSource) {
+                    PagePreviewState.Loading
+                } else {
+                    PagePreviewState.Unused
+                },
+                alwaysShowReadingProgress =
+                readerPreferences.preserveReadingPosition().get() && preloaded.manga.isEhBasedManga(),
+                previewsRowCount = uiPreferences.previewsRowCount().get(),
+            )
+        }
+
         screenModelScope.launchIO {
             getMangaAndChapters.subscribe(mangaId, applyFilter = true).distinctUntilChanged()
                 // SY -->
@@ -497,9 +530,10 @@ class MangaScreenModel(
             val needRefreshChapter = chapters.isEmpty()
 
             // Show what we have earlier
-            mutableState.update {
+            mutableState.update { current ->
                 // SY -->
                 val source = sourceManager.getOrStub(manga.source)
+                val prevSuccess = current as? State.Success
                 // SY <--
                 State.Success(
                     manga = manga,
@@ -514,6 +548,8 @@ class MangaScreenModel(
                     }.toImmutableSet(),
                     // SY <--
                     excludedScanlators = getExcludedScanlators.await(mangaId).toImmutableSet(),
+                    trackingCount = prevSuccess?.trackingCount ?: 0,
+                    hasLoggedInTrackers = prevSuccess?.hasLoggedInTrackers ?: false,
                     isRefreshingData = needRefreshInfo || needRefreshChapter,
                     dialog = null,
                     hideMissingChapters = libraryPreferences.hideMissingChapters().get(),

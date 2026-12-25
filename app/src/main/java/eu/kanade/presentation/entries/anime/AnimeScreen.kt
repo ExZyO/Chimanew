@@ -488,12 +488,13 @@ private fun AnimeScreenSmallImpl(
                 val isFirstItemVisible by remember {
                     derivedStateOf { itemListState.firstVisibleItemIndex == 0 }
                 }
-                val topBarScrollProgress by remember {
+                val heroCollapsePx = with(LocalDensity.current) { 220.dp.toPx() }
+                val topBarScrollProgress by remember(heroCollapsePx) {
                     derivedStateOf {
                         if (itemListState.firstVisibleItemIndex > 0) {
                             1f
                         } else {
-                            ((itemListState.firstVisibleItemScrollOffset - 80f) / 160f).coerceIn(0f, 1f)
+                            ((itemListState.firstVisibleItemScrollOffset - heroCollapsePx) / (heroCollapsePx * 0.45f)).coerceIn(0f, 1f)
                         }
                     }
                 }

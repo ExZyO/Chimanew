@@ -65,6 +65,7 @@ import eu.kanade.tachiyomi.ui.entries.anime.RelatedAnime.Companion.removeDuplica
 import eu.kanade.tachiyomi.ui.entries.anime.RelatedAnime.Companion.sorted
 import eu.kanade.tachiyomi.ui.entries.anime.track.TrackItem
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.util.AniChartApi
 import eu.kanade.tachiyomi.util.episode.getNextUnseen
@@ -251,6 +252,24 @@ class AnimeScreenModel(
     }
 
     init {
+        // Seed Frame-0 State.Success synchronously from sibling preload cache so bilateral Details swipes
+        // land directly on the live Details screen with zero Loading flash or late pop-in.
+        ChimanewDetailsPreloadCache.getAnime(animeId)?.let { preloaded ->
+            mutableState.value = State.Success(
+                anime = preloaded.anime,
+                source = preloaded.source,
+                isFromSource = isFromSource,
+                episodes = preloaded.episodes.toEpisodeListItems(preloaded.anime),
+                seasons = preloaded.seasons.toSeasonItems(preloaded.anime),
+                availableScanlators = preloaded.availableScanlators.toImmutableSet(),
+                excludedScanlators = preloaded.excludedScanlators.toImmutableSet(),
+                trackingCount = preloaded.trackingCount,
+                hasLoggedInTrackers = preloaded.hasLoggedInTrackers,
+                isRefreshingData = false,
+                dialog = null,
+            )
+        }
+
         screenModelScope.launchIO {
             combine(
                 getAnimeAndEpisodes.subscribe(animeId, applyScanlatorFilter = true).distinctUntilChanged(),
@@ -321,7 +340,8 @@ class AnimeScreenModel(
             val needRefreshSeason = seasons.isEmpty() && anime.fetchType == FetchType.Seasons
 
             // Show what we have earlier
-            mutableState.update {
+            mutableState.update { current ->
+                val prevSuccess = current as? State.Success
                 State.Success(
                     anime = anime,
                     source = animeSource,
@@ -330,6 +350,8 @@ class AnimeScreenModel(
                     seasons = seasons,
                     availableScanlators = getAvailableAnimeScanlators.await(animeId).toImmutableSet(),
                     excludedScanlators = getExcludedAnimeScanlators.await(animeId).toImmutableSet(),
+                    trackingCount = prevSuccess?.trackingCount ?: 0,
+                    hasLoggedInTrackers = prevSuccess?.hasLoggedInTrackers ?: false,
                     isRefreshingData = needRefreshInfo || needRefreshEpisode || needRefreshSeason,
                     dialog = null,
                 )

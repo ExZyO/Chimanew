@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import eu.kanade.domain.ui.UiPreferences
@@ -107,7 +109,13 @@ fun MangaToolbar(
     Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
         if (useSeamlessCinematicBar && barAlpha > 0.01f) {
             if (backdropState.mode == 0 && backdropState.blurredImage != null) {
-                val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+                val density = LocalDensity.current
+                val windowHeightPx = LocalWindowInfo.current.containerSize.height
+                val fullHeightDp = if (windowHeightPx > 0) {
+                    with(density) { windowHeightPx.toDp() }
+                } else {
+                    LocalConfiguration.current.screenHeightDp.dp
+                }
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -117,14 +125,7 @@ fun MangaToolbar(
                         image = backdropState.blurredImage,
                         modifier = Modifier
                             .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                            .height(screenHeightDp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(Color.White.copy(alpha = 0.10f)),
+                            .height(fullHeightDp),
                     )
                 }
             } else {
@@ -136,16 +137,8 @@ fun MangaToolbar(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(glowTint.copy(alpha = 0.90f * barAlpha)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(Color.White.copy(alpha = 0.08f * barAlpha)),
-                    )
-                }
+                        .background(glowTint.copy(alpha = 0.92f * barAlpha)),
+                )
             }
         }
         AppBar(

@@ -30,6 +30,8 @@ object ChapterRecognition {
      */
     private val unwantedWhiteSpace = Regex("""\s(?=extra|special|omake)""")
 
+    private val leadingNumber = Regex("""^$NUMBER_PATTERN(?!(?:st|nd|rd|th)\b)""")
+
     fun parseChapterNumber(
         mangaTitle: String,
         chapterName: String,
@@ -57,6 +59,13 @@ object ChapterRecognition {
                 return chapterNumber ?: -1.0
             }
             numberMatch.count() > 1 -> {
+                // If a bare number appears immediately after the stripped manga title
+                // (e.g., "Tokyo ESP 027: Part 002: Chapter 001" -> "027: part 002: chapter 001"),
+                // prefer it over later chapter/part references inside the subtitle.
+                if (unwanted.find(cleanChapterName)?.range?.first != 0) {
+                    leadingNumber.find(cleanChapterName)?.let { return getChapterNumberFromMatch(it) }
+                }
+
                 // Remove unwanted tags.
                 unwanted.replace(cleanChapterName, "").let { name ->
                     // Check base case ch.xx
