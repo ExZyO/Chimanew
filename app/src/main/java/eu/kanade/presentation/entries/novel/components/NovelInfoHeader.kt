@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -176,6 +177,129 @@ fun NovelInfoBox(
     }
     val hasTransparentCanvas = detailsBackgroundMode == 0 || detailsBackgroundMode == 1
     val backgroundColor = MaterialTheme.colorScheme.background
+
+    // OmniTrack-exact portrait Details presentation when banner is active:
+    // Full 350.dp unobstructed hero banner at top + cover (120.dp, 14.dp radius, 18.dp shadow)
+    // overlapping bottom 50.dp feathered edge, with title/metadata cleanly to the right below the banner.
+    if (chosenArtworkModel != null && !isBannerDisabled && detailsPageLayout != 3) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(350.dp)
+                    .clipToBounds(),
+            ) {
+                AsyncImage(
+                    model = boundedBannerRequest ?: chosenArtworkModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = bannerAlignment,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .then(
+                            if (hasManualFraming) {
+                                Modifier.applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (heroBannerBlurLevel > 0) {
+                                Modifier.blur((heroBannerBlurLevel * 4).dp)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (hasTransparentCanvas) {
+                                Modifier.featherArtwork(startYRatio = 0.50f)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .alpha(0.92f),
+                )
+
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.62f),
+                                Color.Black.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                            endY = (appBarPadding.toPx() + 20.dp.toPx()).coerceAtLeast(140f),
+                        ),
+                    )
+                    if (!hasTransparentCanvas) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Transparent,
+                                    0.20f to backgroundColor.copy(alpha = 0.06f),
+                                    0.45f to backgroundColor.copy(alpha = 0.28f),
+                                    0.72f to backgroundColor.copy(alpha = 0.68f),
+                                    0.90f to backgroundColor.copy(alpha = 0.92f),
+                                    1.00f to backgroundColor,
+                                ),
+                                startY = size.height * 0.38f,
+                                endY = size.height,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                val coverShape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val overlapPx = 50.dp.roundToPx().coerceAtMost(placeable.height / 2)
+                            layout(placeable.width, (placeable.height - overlapPx).coerceAtLeast(0)) {
+                                placeable.place(0, -overlapPx)
+                            }
+                        }
+                        .padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    MangaCover.Book(
+                        data = ImageRequest.Builder(LocalContext.current)
+                            .data(novel.thumbnail_url)
+                            .crossfade(true)
+                            .build(),
+                        shape = coverShape,
+                        modifier = Modifier
+                            .width(120.dp)
+                            .shadow(18.dp, coverShape),
+                        contentDescription = novel.title,
+                        onClick = onCoverClick,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        NovelContentInfo(
+                            title = novel.title,
+                            author = novel.author,
+                            artist = novel.artist,
+                            status = novel.status,
+                            sourceName = sourceName,
+                            isStubSource = isStubSource,
+                            onSourceClick = onSourceClick,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(modifier = modifier) {
         if (detailsPageLayout == 0 || detailsPageLayout == 3) {

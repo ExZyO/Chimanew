@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -189,6 +191,146 @@ fun AnimeInfoBox(
     }
     val hasTransparentCanvas = detailsBackgroundMode == 0 || detailsBackgroundMode == 1
     val backgroundColor = MaterialTheme.colorScheme.background
+
+    // OmniTrack-exact portrait Details presentation when banner is active:
+    // Full 350.dp unobstructed hero banner at top + cover (120.dp, 14.dp radius, 18.dp shadow)
+    // overlapping bottom 50.dp feathered edge, with title/metadata cleanly to the right below the banner.
+    if (!isTabletUi && chosenArtworkModel != null && !isBannerDisabled && detailsPageLayout != 3) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(350.dp)
+                    .clipToBounds(),
+            ) {
+                AsyncImage(
+                    model = boundedBannerRequest ?: chosenArtworkModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = bannerAlignment,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .then(
+                            if (hasManualFraming) {
+                                Modifier.applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (heroBannerBlurLevel > 0) {
+                                Modifier.blur((heroBannerBlurLevel * 4).dp)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (hasTransparentCanvas) {
+                                Modifier.featherArtwork(startYRatio = 0.50f)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .alpha(0.92f),
+                )
+
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.62f),
+                                Color.Black.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                            endY = (appBarPadding.toPx() + 20.dp.toPx()).coerceAtLeast(140f),
+                        ),
+                    )
+                    if (!hasTransparentCanvas) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Transparent,
+                                    0.20f to backgroundColor.copy(alpha = 0.06f),
+                                    0.45f to backgroundColor.copy(alpha = 0.28f),
+                                    0.72f to backgroundColor.copy(alpha = 0.68f),
+                                    0.90f to backgroundColor.copy(alpha = 0.92f),
+                                    1.00f to backgroundColor,
+                                ),
+                                startY = size.height * 0.38f,
+                                endY = size.height,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                val coverData = anime.asAnimeCover()
+                val onCoverLoadedInternal = { _: DomainAnimeCover, result: AsyncImagePainter.State.Success ->
+                    val image = result.result.image
+                    coverRatio.floatValue = image.height.toFloat() / image.width
+                    onCoverLoaded(coverData)
+                }
+                val coverShape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val overlapPx = 50.dp.roundToPx().coerceAtMost(placeable.height / 2)
+                            layout(placeable.width, (placeable.height - overlapPx).coerceAtLeast(0)) {
+                                placeable.place(0, -overlapPx)
+                            }
+                        }
+                        .padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    if (usePanoramaCover && coverRatio.floatValue <= RatioSwitchToPanorama) {
+                        AnimeCover.Panorama(
+                            modifier = Modifier
+                                .width(136.dp)
+                                .shadow(18.dp, coverShape),
+                            shape = coverShape,
+                            data = coverData,
+                            contentDescription = stringResource(MR.strings.manga_cover),
+                            onClick = onCoverClick,
+                            onCoverLoaded = onCoverLoadedInternal,
+                        )
+                    } else {
+                        AnimeCover.Book(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .shadow(18.dp, coverShape),
+                            shape = coverShape,
+                            data = coverData,
+                            contentDescription = stringResource(MR.strings.manga_cover),
+                            onClick = onCoverClick,
+                            onCoverLoaded = onCoverLoadedInternal,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        AnimeContentInfo(
+                            title = anime.title,
+                            author = anime.author,
+                            artist = anime.artist,
+                            status = anime.status,
+                            sourceName = sourceName,
+                            isStubSource = isStubSource,
+                            doSearch = doSearch,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(modifier = modifier) {
         if (detailsPageLayout == 0 || detailsPageLayout == 3) {
@@ -952,7 +1094,8 @@ private fun AnimeSummary(
         val scrimPlaceable = scrim.single()
             .measure(Constraints.fixed(width = constraints.maxWidth, height = scrimHeight))
 
-        val currentHeight = shrunkHeight + ((heightDelta + scrimHeight) * animProgress).roundToInt()
+        val collapsedChevronPad = ((scrimHeight * 0.70f) * (1f - animProgress)).roundToInt()
+        val currentHeight = shrunkHeight + collapsedChevronPad + ((heightDelta + scrimHeight) * animProgress).roundToInt()
         layout(constraints.maxWidth, currentHeight) {
             actualPlaceable.place(0, 0)
 
@@ -986,6 +1129,7 @@ private fun RowScope.AnimeActionButton(
     TextButton(
         onClick = onClick,
         modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         onLongClick = onLongClick,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -999,7 +1143,10 @@ private fun RowScope.AnimeActionButton(
             Text(
                 text = title,
                 color = color,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
         }

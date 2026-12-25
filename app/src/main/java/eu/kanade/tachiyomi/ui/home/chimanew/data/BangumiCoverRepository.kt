@@ -38,6 +38,7 @@ data class BangumiArtwork(
     val score10: Float? = null,
     val score100: Int? = null,
     val subjectId: Long? = null,
+    val extraCovers: List<String> = emptyList(),
 )
 
 class BangumiCoverRepository(
@@ -95,26 +96,31 @@ class BangumiCoverRepository(
                 val data = root["data"] as? JsonArray
 
                 if (!data.isNullOrEmpty()) {
-                    val first = data.firstNotNullOfOrNull { elem ->
-                        val obj = elem as? JsonObject ?: return@firstNotNullOfOrNull null
+                    val matchedSubjects = data.mapNotNull { elem ->
+                        val obj = elem as? JsonObject ?: return@mapNotNull null
                         val name = obj["name"]?.jsonPrimitive?.contentOrNull
                         val nameCn = obj["name_cn"]?.jsonPrimitive?.contentOrNull
                         val candidateTitles = listOfNotNull(name, nameCn)
                         if (ArtworkWaterfallRepository.isTitleMatch(query, candidateTitles)) obj else null
-                    } ?: return@withContext null
+                    }
+                    val first = matchedSubjects.firstOrNull() ?: return@withContext null
                     val subjectId = first["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                     val titleName = first["name"]?.jsonPrimitive?.contentOrNull
                         ?: first["name_cn"]?.jsonPrimitive?.contentOrNull
 
-                    val imagesObj = first["images"] as? JsonObject
-                    val rawCover = imagesObj?.get("large")?.jsonPrimitive?.contentOrNull
-                        ?: imagesObj?.get("common")?.jsonPrimitive?.contentOrNull
-                        ?: first["image"]?.jsonPrimitive?.contentOrNull
-                    val coverUrl = toHttps(rawCover)
+                    val allSubjectCovers = matchedSubjects.take(4).mapNotNull { subj ->
+                        val imgs = subj["images"] as? JsonObject
+                        val raw = imgs?.get("large")?.jsonPrimitive?.contentOrNull
+                            ?: imgs?.get("common")?.jsonPrimitive?.contentOrNull
+                            ?: subj["image"]?.jsonPrimitive?.contentOrNull
+                        toHttps(raw)?.ifBlank { null }
+                    }.distinct()
+                    val coverUrl = allSubjectCovers.firstOrNull()
+                    val extraCovers = allSubjectCovers.drop(1)
 
                     val ratingObj = first["rating"] as? JsonObject
-                    val score = ratingObj?.get("score")?.jsonPrimitive?.floatOrNull
-                    val score100 = score?.let { (it * 10).toInt() }
+                    val score = ratingObj?.get("score")?.jsonPrimitive?.floatOrNull?.takeIf { it > 0f }
+                    val score100 = score?.let { (it * 10).toInt() }?.takeIf { it > 0 }
 
                     // Fetch anime adaptation visual if available for wide banner
                     var bannerUrl: String? = null
@@ -150,6 +156,7 @@ class BangumiCoverRepository(
                         score10 = score,
                         score100 = score100,
                         subjectId = subjectId,
+                        extraCovers = extraCovers,
                     )
                     cache[cacheKey] = artwork
                     if (!isAnime) cache[key] = artwork

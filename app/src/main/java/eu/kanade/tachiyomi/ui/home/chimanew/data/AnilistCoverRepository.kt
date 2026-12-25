@@ -53,6 +53,8 @@ data class AnilistMediaArtwork(
     val romajiTitle: String? = null,
     val englishTitle: String? = null,
     val synonyms: List<String> = emptyList(),
+    val anilistId: Long? = null,
+    val malId: Long? = null,
 )
 
 @Serializable
@@ -363,6 +365,7 @@ class AnilistCoverRepository(
 
                 if (media != null) {
                     val id = media["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    val idMal = media["idMal"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                     val country = media["countryOfOrigin"].asStringOrNull()
                     val titleObj = media["title"] as? JsonObject
                     val english = titleObj?.get("english").asStringOrNull()
@@ -388,6 +391,8 @@ class AnilistCoverRepository(
                         romajiTitle = romaji,
                         englishTitle = english,
                         synonyms = synonymsList,
+                        anilistId = id,
+                        malId = malId,
                     )
                     malCache[malId] = artwork
                     if (id != null) {
@@ -490,6 +495,8 @@ class AnilistCoverRepository(
                                 romajiTitle = romaji,
                                 englishTitle = english,
                                 synonyms = synonymsList,
+                                anilistId = id,
+                                malId = idMal,
                             )
                             malCache[idMal] = art
                             if (id != null) {
@@ -532,6 +539,7 @@ class AnilistCoverRepository(
                                 Page(perPage: 50) {
                                     media(id_in: ${'$'}ids, type: $typeStr) {
                                         id
+                                        idMal
                                         countryOfOrigin
                                         title {
                                             english
@@ -573,6 +581,7 @@ class AnilistCoverRepository(
                         mediaList?.forEach { element ->
                             val obj = element as? JsonObject ?: return@forEach
                             val id = obj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@forEach
+                            val idMal = obj["idMal"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                             val country = obj["countryOfOrigin"].asStringOrNull()
                             val titleObj = obj["title"] as? JsonObject
                             val english = titleObj?.get("english").asStringOrNull()
@@ -598,6 +607,8 @@ class AnilistCoverRepository(
                                 romajiTitle = romaji,
                                 englishTitle = english,
                                 synonyms = synonymsList,
+                                anilistId = id,
+                                malId = idMal,
                             )
                             addedAny = true
                         }
@@ -639,6 +650,7 @@ class AnilistCoverRepository(
                     query (${'$'}title: String) {
                         Media(search: ${'$'}title, type: $typeStr) {
                             id
+                            idMal
                             countryOfOrigin
                             title {
                                 english
@@ -676,6 +688,7 @@ class AnilistCoverRepository(
 
                 if (media != null) {
                     val id = media["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    val idMal = media["idMal"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                     val country = media["countryOfOrigin"].asStringOrNull()
                     val titleObj = media["title"] as? JsonObject
                     val english = titleObj?.get("english").asStringOrNull()
@@ -714,6 +727,8 @@ class AnilistCoverRepository(
                         romajiTitle = romaji,
                         englishTitle = english,
                         synonyms = synonymsList,
+                        anilistId = id,
+                        malId = idMal,
                     )
                     titleCache[cacheKey] = artwork
                     if (!isAnime) {
@@ -721,6 +736,9 @@ class AnilistCoverRepository(
                     }
                     if (id != null) {
                         cache[id] = artwork
+                    }
+                    if (idMal != null && idMal > 0) {
+                        malCache[idMal] = artwork
                     }
                     scheduleSaveToDisk()
                     artwork

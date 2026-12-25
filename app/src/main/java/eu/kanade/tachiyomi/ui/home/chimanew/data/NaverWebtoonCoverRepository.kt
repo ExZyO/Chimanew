@@ -29,6 +29,8 @@ data class NaverWebtoonArtwork(
     val coverUrl: String? = null,
     val title: String? = null,
     val titleId: Long? = null,
+    val extraBanners: List<String> = emptyList(),
+    val extraCovers: List<String> = emptyList(),
 )
 
 class NaverWebtoonCoverRepository(
@@ -46,55 +48,63 @@ class NaverWebtoonCoverRepository(
 
     fun getCached(query: String): NaverWebtoonArtwork? = cache[normalizeKey(query)]
 
-    suspend fun fetchArtwork(query: String): NaverWebtoonArtwork? {
-        val key = normalizeKey(query)
-        if (key.isBlank()) return null
+    suspend fun fetchArtwork(query: String, globalQuery: String? = null): NaverWebtoonArtwork? {
+        val cleanGlobal = globalQuery?.trim()?.takeIf { it.isNotBlank() && !containsHangul(it) }
+        val key = if (cleanGlobal != null) "${normalizeKey(query)}|${normalizeKey(cleanGlobal)}" else normalizeKey(query)
+        if (normalizeKey(query).isBlank()) return null
         cache[key]?.let { return it }
         if (isRateLimited()) return null
 
         val isHangul = containsHangul(query)
         return withContext(Dispatchers.IO) {
             try {
-                if (isHangul) {
-                    val naverResult = fetchFromNaverComic(query)
-                    if (naverResult != null && (naverResult.bannerUrl != null || naverResult.coverUrl != null)) {
-                        cache[key] = naverResult
-                        ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "Naver") {
-                            "Found Naver Comic artwork for '$query': banner=${naverResult.bannerUrl}, cover=${naverResult.coverUrl}"
-                        }
-                        return@withContext naverResult
-                    }
+                val allBanners = mutableListOf<String>()
+                val allCovers = mutableListOf<String>()
+                var matchedTitle: String? = null
+                var matchedTitleId: Long? = null
 
-                    val globalResult = fetchFromWebtoonsGlobal(query)
-                    if (globalResult != null && (globalResult.bannerUrl != null || globalResult.coverUrl != null)) {
-                        cache[key] = globalResult
-                        ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "NaverGlobal") {
-                            "Found Webtoons Global artwork for '$query': banner=${globalResult.bannerUrl}, cover=${globalResult.coverUrl}"
-                        }
-                        return@withContext globalResult
+                fun absorb(art: NaverWebtoonArtwork?) {
+                    if (art == null) return
+                    art.bannerUrl?.takeIf { it.isNotBlank() && it !in allBanners }?.let { allBanners.add(it) }
+                    art.coverUrl?.takeIf { it.isNotBlank() && it !in allCovers }?.let { allCovers.add(it) }
+                    if (matchedTitle == null) matchedTitle = art.title
+                    if (matchedTitleId == null) matchedTitleId = art.titleId
+                }
+
+                if (isHangul) {
+                    absorb(fetchFromNaverComic(query))
+                    // Also fetch Webtoons Global using English/Romaji title so users get BOTH Korean + Global artwork
+                    val fallbackGlobal = cleanGlobal ?: if (allBanners.isEmpty() && allCovers.isEmpty()) query else null
+                    if (fallbackGlobal != null) {
+                        absorb(fetchFromWebtoonsGlobal(fallbackGlobal))
                     }
                 } else {
-                    val globalResult = fetchFromWebtoonsGlobal(query)
-                    if (globalResult != null && (globalResult.bannerUrl != null || globalResult.coverUrl != null)) {
-                        cache[key] = globalResult
-                        ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "NaverGlobal") {
-                            "Found Webtoons Global artwork for '$query': banner=${globalResult.bannerUrl}, cover=${globalResult.coverUrl}"
-                        }
-                        return@withContext globalResult
+                    absorb(fetchFromWebtoonsGlobal(query))
+                    if (allBanners.isEmpty() || allCovers.isEmpty()) {
+                        absorb(fetchFromNaverComic(query))
                     }
+                }
 
-                    val naverResult = fetchFromNaverComic(query)
-                    if (naverResult != null && (naverResult.bannerUrl != null || naverResult.coverUrl != null)) {
-                        cache[key] = naverResult
-                        ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "Naver") {
-                            "Found Naver Comic artwork for '$query': banner=${naverResult.bannerUrl}, cover=${naverResult.coverUrl}"
-                        }
-                        return@withContext naverResult
+                if (allBanners.isNotEmpty() || allCovers.isNotEmpty()) {
+                    val merged = NaverWebtoonArtwork(
+                        bannerUrl = allBanners.firstOrNull(),
+                        coverUrl = allCovers.firstOrNull(),
+                        title = matchedTitle ?: query,
+                        titleId = matchedTitleId,
+                        extraBanners = allBanners.drop(1),
+                        extraCovers = allCovers.drop(1),
+                    )
+                    cache[key] = merged
+                    cache[normalizeKey(query)] = merged
+                    ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "Naver") {
+                        "Found Naver/Webtoons artwork for '$query': banners=${allBanners.size}, covers=${allCovers.size}"
                     }
+                    return@withContext merged
                 }
 
                 val empty = NaverWebtoonArtwork()
                 cache[key] = empty
+                cache[normalizeKey(query)] = empty
                 ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "Naver") {
                     "No Naver artwork found for '$query'"
                 }

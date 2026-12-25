@@ -115,7 +115,7 @@ import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
 import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBackdropState
-import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsHeaderSwipeBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBilateralSwipeContainer
 import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberCoverDominantColor
@@ -442,6 +442,39 @@ private fun AnimeScreenSmallImpl(
         }
     })
 
+    val navigator = LocalNavigator.current
+    val (prevAnimeEntry, nextAnimeEntry) = remember(state.anime.id) {
+        ChimanewDetailsNavigationContext.adjacentAnimeEntries(state.anime.id)
+    }
+    val fullScreenSwipeEnabled = !isAnySelected &&
+        episodeSwipeStartAction == LibraryPreferences.EpisodeSwipeAction.Disabled &&
+        episodeSwipeEndAction == LibraryPreferences.EpisodeSwipeAction.Disabled
+
+    DetailsBilateralSwipeContainer(
+        currentEntryId = state.anime.id,
+        previousEntry = if (isAnySelected) null else prevAnimeEntry,
+        nextEntry = if (isAnySelected) null else nextAnimeEntry,
+        fullScreenGestureEnabled = fullScreenSwipeEnabled,
+        safeHeaderBottomPxProvider = {
+            val visible = itemListState.layoutInfo.visibleItemsInfo
+            val itemHeaderInfo = visible.firstOrNull { it.key == EntryScreenItem.ITEM_HEADER }
+            when {
+                itemHeaderInfo != null -> itemHeaderInfo.offset.y.toFloat()
+                itemListState.firstVisibleItemIndex <= 1 -> Float.MAX_VALUE
+                else -> 0f
+            }
+        },
+        onNavigatePrevious = {
+            prevAnimeEntry?.let { prev ->
+                navigator?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(prev.id))
+            }
+        },
+        onNavigateNext = {
+            nextAnimeEntry?.let { next ->
+                navigator?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(next.id))
+            }
+        },
+    ) {
     AnimeDetailsCinematicBackgroundContainer(anime = state.anime) { scaffoldContainerColor ->
     BoxWithConstraints {
         val density = LocalDensity.current
@@ -598,36 +631,17 @@ private fun AnimeScreenSmallImpl(
                         contentType = EntryScreenItem.INFO_BOX,
                         span = { GridItemSpan(maxLineSpan) },
                     ) {
-                        val nav = LocalNavigator.current
-                        val (prevAnimeId, nextAnimeId) = remember(state.anime.id) {
-                            ChimanewDetailsNavigationContext.adjacentAnime(state.anime.id)
-                        }
-                        DetailsHeaderSwipeBox(
-                            hasPrevious = prevAnimeId != null,
-                            hasNext = nextAnimeId != null,
-                            onNavigatePrevious = {
-                                prevAnimeId?.let { id ->
-                                    nav?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(id))
-                                }
-                            },
-                            onNavigateNext = {
-                                nextAnimeId?.let { id ->
-                                    nav?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(id))
-                                }
-                            },
+                        AnimeInfoBox(
+                            isTabletUi = false,
+                            appBarPadding = topPadding,
+                            anime = state.anime,
+                            sourceName = remember { state.source.getNameForAnimeInfo() },
+                            isStubSource = remember { state.source is StubAnimeSource },
+                            onCoverClick = onCoverClicked,
+                            doSearch = onSearch,
+                            onCoverLoaded = onCoverLoaded,
                             modifier = Modifier.ignorePadding(offsetGridPaddingPx),
-                        ) {
-                            AnimeInfoBox(
-                                isTabletUi = false,
-                                appBarPadding = topPadding,
-                                anime = state.anime,
-                                sourceName = remember { state.source.getNameForAnimeInfo() },
-                                isStubSource = remember { state.source is StubAnimeSource },
-                                onCoverClick = onCoverClicked,
-                                doSearch = onSearch,
-                                onCoverLoaded = onCoverLoaded,
-                            )
-                        }
+                        )
                     }
 
                     item(
@@ -810,6 +824,7 @@ private fun AnimeScreenSmallImpl(
                 }
             }
         }
+    }
     }
     }
 }

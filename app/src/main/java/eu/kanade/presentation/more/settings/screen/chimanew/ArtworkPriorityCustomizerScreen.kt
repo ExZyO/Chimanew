@@ -79,15 +79,21 @@ class ArtworkPriorityCustomizerScreen(
         const val PROVIDER_KUAIKAN = "kuaikan"
         const val PROVIDER_BOOKWALKER = "bookwalker"
         const val PROVIDER_BANGUMI = "bangumi"
+        const val PROVIDER_COMICK = "comick"
+        const val PROVIDER_MAL = "mal"
+        const val PROVIDER_RANOBEDB = "ranobedb"
 
         val ALL_PROVIDERS = listOf(
             PROVIDER_NAVER,
             PROVIDER_KUAIKAN,
             PROVIDER_BOOKWALKER,
+            PROVIDER_COMICK,
             PROVIDER_BANGUMI,
             PROVIDER_MANGADEX,
             PROVIDER_ANILIST,
+            PROVIDER_MAL,
             PROVIDER_KITSU,
+            PROVIDER_RANOBEDB,
             PROVIDER_DEFAULT,
         )
 
@@ -149,6 +155,9 @@ class ArtworkPriorityCustomizerScreen(
             PROVIDER_ANILIST to stringResource(MR.strings.pref_chimanew_artwork_provider_anilist),
             PROVIDER_KITSU to stringResource(MR.strings.pref_chimanew_artwork_provider_kitsu),
             PROVIDER_MANGADEX to stringResource(MR.strings.pref_chimanew_artwork_provider_mangadex),
+            PROVIDER_COMICK to "ComicK",
+            PROVIDER_MAL to "MyAnimeList",
+            PROVIDER_RANOBEDB to "RanobeDB",
         )
 
         val providerSubtitles = mapOf(
@@ -160,6 +169,9 @@ class ArtworkPriorityCustomizerScreen(
             PROVIDER_ANILIST to stringResource(MR.strings.pref_chimanew_artwork_provider_anilist_desc),
             PROVIDER_KITSU to stringResource(MR.strings.pref_chimanew_artwork_provider_kitsu_desc),
             PROVIDER_MANGADEX to stringResource(MR.strings.pref_chimanew_artwork_provider_mangadex_desc),
+            PROVIDER_COMICK to "High-resolution manga, manhwa, and manhua covers",
+            PROVIDER_MAL to "Official MyAnimeList gallery artwork",
+            PROVIDER_RANOBEDB to "Official light novel volume covers",
         )
 
         Scaffold(
@@ -221,9 +233,13 @@ class ArtworkPriorityCustomizerScreen(
                     }
                     val allowed = when (activeMedia) {
                         MEDIA_TYPE_ANIME -> listOf(PROVIDER_ANILIST, PROVIDER_KITSU, PROVIDER_BANGUMI, PROVIDER_DEFAULT)
-                        MEDIA_TYPE_NOVEL -> listOf(PROVIDER_BOOKWALKER, PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_DEFAULT)
+                        MEDIA_TYPE_NOVEL -> if (selectedTabIndex == 0) {
+                            listOf(PROVIDER_RANOBEDB, PROVIDER_BOOKWALKER, PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_MAL, PROVIDER_DEFAULT)
+                        } else {
+                            listOf(PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_DEFAULT)
+                        }
                         else -> if (selectedTabIndex == 0) {
-                            listOf(PROVIDER_MANGADEX, PROVIDER_BOOKWALKER, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_KITSU, PROVIDER_DEFAULT)
+                            listOf(PROVIDER_MANGADEX, PROVIDER_BOOKWALKER, PROVIDER_COMICK, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_MAL, PROVIDER_KITSU, PROVIDER_DEFAULT)
                         } else {
                             listOf(PROVIDER_NAVER, PROVIDER_KUAIKAN, PROVIDER_BANGUMI, PROVIDER_ANILIST, PROVIDER_KITSU)
                         }

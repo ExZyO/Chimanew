@@ -85,6 +85,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeLibraryPanel
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
+import eu.kanade.tachiyomi.ui.home.chimanew.components.SiblingEntryPreview
 import eu.kanade.tachiyomi.ui.library.novels.NovelLibraryScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -532,11 +533,21 @@ data object LibraryTab : Tab {
                         showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                         onChangeCurrentPage = screenModel::updateActiveCategoryIndex,
                         onClickManga = { mangaId ->
-                            val siblingIds = state.activeCategory?.let { cat ->
-                                state.getItemsForCategory(cat).map { item -> item.libraryManga.manga.id }
+                            val siblingEntries = state.activeCategory?.let { cat ->
+                                state.getItemsForCategory(cat).map { item ->
+                                    val m = item.libraryManga.manga
+                                    SiblingEntryPreview(
+                                        id = m.id,
+                                        title = m.title,
+                                        ogTitle = m.ogTitle,
+                                        author = m.author,
+                                        thumbnailUrl = m.thumbnailUrl,
+                                        coverLastModified = m.coverLastModified,
+                                    )
+                                }
                             }.orEmpty()
-                            if (siblingIds.isNotEmpty()) {
-                                ChimanewDetailsNavigationContext.setMangaList(siblingIds)
+                            if (siblingEntries.isNotEmpty()) {
+                                ChimanewDetailsNavigationContext.setMangaEntries(siblingEntries)
                             }
                             navigator.push(MangaScreen(mangaId))
                         },

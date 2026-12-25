@@ -108,7 +108,7 @@ import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
 import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBackdropState
-import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsHeaderSwipeBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBilateralSwipeContainer
 import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberCoverDominantColor
@@ -507,6 +507,39 @@ private fun MangaScreenSmallImpl(
         }
     })
 
+    val navigator = LocalNavigator.current
+    val (prevMangaEntry, nextMangaEntry) = remember(state.manga.id) {
+        ChimanewDetailsNavigationContext.adjacentMangaEntries(state.manga.id)
+    }
+    val fullScreenSwipeEnabled = !isAnySelected &&
+        chapterSwipeStartAction == LibraryPreferences.ChapterSwipeAction.Disabled &&
+        chapterSwipeEndAction == LibraryPreferences.ChapterSwipeAction.Disabled
+
+    DetailsBilateralSwipeContainer(
+        currentEntryId = state.manga.id,
+        previousEntry = if (isAnySelected) null else prevMangaEntry,
+        nextEntry = if (isAnySelected) null else nextMangaEntry,
+        fullScreenGestureEnabled = fullScreenSwipeEnabled,
+        safeHeaderBottomPxProvider = {
+            val visible = chapterListState.layoutInfo.visibleItemsInfo
+            val chapterHeaderInfo = visible.firstOrNull { it.key == MangaScreenItem.CHAPTER_HEADER }
+            when {
+                chapterHeaderInfo != null -> chapterHeaderInfo.offset.toFloat()
+                chapterListState.firstVisibleItemIndex <= 1 -> Float.MAX_VALUE
+                else -> 0f
+            }
+        },
+        onNavigatePrevious = {
+            prevMangaEntry?.let { prev ->
+                navigator?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(prev.id))
+            }
+        },
+        onNavigateNext = {
+            nextMangaEntry?.let { next ->
+                navigator?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(next.id))
+            }
+        },
+    ) {
     DetailsCinematicBackgroundContainer(manga = state.manga) { scaffoldContainerColor ->
     Scaffold(
         containerColor = scaffoldContainerColor,
@@ -681,45 +714,26 @@ private fun MangaScreenSmallImpl(
                         key = "${MangaScreenItem.INFO_BOX}_${state.manga.id}",
                         contentType = MangaScreenItem.INFO_BOX,
                     ) {
-                        val nav = LocalNavigator.current
-                        val (prevMangaId, nextMangaId) = remember(state.manga.id) {
-                            ChimanewDetailsNavigationContext.adjacentManga(state.manga.id)
-                        }
-                        DetailsHeaderSwipeBox(
-                            hasPrevious = prevMangaId != null,
-                            hasNext = nextMangaId != null,
-                            onNavigatePrevious = {
-                                prevMangaId?.let { id ->
-                                    nav?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(id))
-                                }
-                            },
-                            onNavigateNext = {
-                                nextMangaId?.let { id ->
-                                    nav?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(id))
-                                }
-                            },
-                        ) {
-                            key(state.manga.id) {
-                                MangaInfoBox(
-                                    isTabletUi = false,
-                                    appBarPadding = topPadding,
-                                    manga = state.manga,
-                                    sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
-                                    isStubSource = remember { state.source is StubSource },
-                                    // KMK -->
-                                    isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
-                                    // KMK <--
-                                    onCoverClick = onCoverClicked,
-                                    doSearch = onSearch,
-                                    // KMK -->
-                                    librarySearch = librarySearch,
-                                    onSourceClick = onSourceClick,
-                                    onCoverLoaded = onCoverLoaded,
-                                    coverRatio = coverRatio,
-                                    // KMK <--
-                                    readingTime = readingTime,
-                                )
-                            }
+                        key(state.manga.id) {
+                            MangaInfoBox(
+                                isTabletUi = false,
+                                appBarPadding = topPadding,
+                                manga = state.manga,
+                                sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
+                                isStubSource = remember { state.source is StubSource },
+                                // KMK -->
+                                isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
+                                // KMK <--
+                                onCoverClick = onCoverClicked,
+                                doSearch = onSearch,
+                                // KMK -->
+                                librarySearch = librarySearch,
+                                onSourceClick = onSourceClick,
+                                onCoverLoaded = onCoverLoaded,
+                                coverRatio = coverRatio,
+                                // KMK <--
+                                readingTime = readingTime,
+                            )
                         }
                     }
 
@@ -891,6 +905,7 @@ private fun MangaScreenSmallImpl(
                 }
             }
         }
+    }
     }
     }
 }

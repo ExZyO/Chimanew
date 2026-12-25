@@ -110,6 +110,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
@@ -370,37 +371,205 @@ fun MangaInfoBox(
     val surfaceTintColor = MaterialTheme.colorScheme.surfaceTint
     val backgroundColor = MaterialTheme.colorScheme.background
 
+    var artworkLoadFailed by remember(chosenArtworkModel) { mutableStateOf(false) }
+    val effectiveArtworkModel = if (artworkLoadFailed && chosenArtworkModel != manga) {
+        if (detailsAllowCoverFallback && !isBannerDisabled) manga else null
+    } else {
+        chosenArtworkModel
+    }
+    var bannerAspectRatio by remember(effectiveArtworkModel) { mutableFloatStateOf(0f) }
+
+    val bannerFocusState = rememberBackdropFocusState(
+        cacheKey = effectiveArtworkModel as? String,
+        enabled = heroSmartFraming && !useManualFraming && isWideBanner,
+    )
+    val resolvedBannerAlignment = if (useManualFraming) {
+        manualBannerAlignment(bannerFocalX, bannerFocalY)
+    } else {
+        bannerFocusState.focusedAlignment(Alignment.Center)
+    }
+    val boundedDetailsBannerRequest = rememberBoundedArtworkRequest(
+        model = effectiveArtworkModel,
+        widthPx = detailsBannerW,
+        heightPx = detailsBannerH,
+        scale = Scale.FILL,
+        allowHardware = true,
+        crossfade = false,
+    )
+
+    val effectiveRatings = remember(showCommunityRatings, showRatingsInDetails, unifiedArtwork?.ratings) {
+        if (showCommunityRatings && showRatingsInDetails) {
+            (unifiedArtwork?.ratings ?: emptyList()).filter { it.score10 > 0f && it.score100 > 0 }
+        } else {
+            emptyList()
+        }
+    }
+
+    val effectiveCoverModel: Any = if (hasCustomCover) {
+        manga
+    } else if (useAnilistArtwork && !unifiedArtwork?.posterUrl.isNullOrBlank()) {
+        unifiedArtwork!!.posterUrl!!
+    } else {
+        manga
+    }
+
+    // OmniTrack-exact portrait Details presentation when banner is active:
+    // Full 350.dp unobstructed hero banner at top + cover (120.dp, 0.68f ratio, 14.dp radius)
+    // overlapping only the bottom 50.dp feathered edge, with title/metadata cleanly to the right below the banner.
+    if (!isTabletUi && effectiveArtworkModel != null && !isBannerDisabled && detailsPageLayout != 3) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            key(effectiveArtworkModel, detailsBackdropStyle, detailsPageLayout, detailsBackdropArtwork, activeStyle, detailsBackgroundMode, bannerFocalX, bannerFocalY, bannerZoom) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(350.dp)
+                        .clipToBounds(),
+                ) {
+                    AsyncImage(
+                        model = boundedDetailsBannerRequest ?: effectiveArtworkModel,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = resolvedBannerAlignment,
+                        onError = {
+                            bannerFocusState.onImageFailed()
+                            if (chosenArtworkModel != manga) artworkLoadFailed = true
+                        },
+                        onSuccess = { result ->
+                            val image = result.result.image
+                            bannerFocusState.onImageLoaded(image)
+                            if (image.width > 0 && image.height > 0) {
+                                bannerAspectRatio = image.width.toFloat() / image.height.toFloat()
+                            }
+                            if (effectiveArtworkModel == manga) {
+                                coverRatio.floatValue = image.height.toFloat() / image.width
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
+                            .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
+                            .let { if (isTransparentCanvas) it.featherArtwork(startYRatio = 0.50f) else it }
+                            .alpha(backdropAlpha.coerceAtLeast(0.88f)),
+                    )
+
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.62f),
+                                    Color.Black.copy(alpha = 0.16f),
+                                    Color.Transparent,
+                                ),
+                                endY = (appBarPadding.toPx() + 20.dp.toPx()).coerceAtLeast(140f),
+                            ),
+                        )
+                        if (!isTransparentCanvas) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Transparent,
+                                        0.20f to backgroundColor.copy(alpha = 0.06f),
+                                        0.45f to backgroundColor.copy(alpha = 0.28f),
+                                        0.72f to backgroundColor.copy(alpha = 0.68f),
+                                        0.90f to backgroundColor.copy(alpha = 0.92f),
+                                        1.00f to backgroundColor,
+                                    ),
+                                    startY = size.height * 0.38f,
+                                    endY = size.height,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val overlapPx = 50.dp.roundToPx().coerceAtMost(placeable.height / 2)
+                            layout(placeable.width, (placeable.height - overlapPx).coerceAtLeast(0)) {
+                                placeable.place(0, -overlapPx)
+                            }
+                        }
+                        .padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    val coverShape = RoundedCornerShape(14.dp)
+                    if (usePanoramaCover && coverRatio.floatValue <= RatioSwitchToPanorama) {
+                        MangaCover.Panorama(
+                            modifier = Modifier
+                                .width(136.dp)
+                                .shadow(18.dp, coverShape),
+                            shape = coverShape,
+                            data = ImageRequest.Builder(LocalContext.current)
+                                .data(effectiveCoverModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = stringResource(MR.strings.manga_cover),
+                            onClick = onCoverClick,
+                            onCoverLoaded = { mangaCover, result ->
+                                val image = result.result.image
+                                coverRatio.floatValue = image.height.toFloat() / image.width
+                                onCoverLoaded(mangaCover)
+                            },
+                        )
+                    } else {
+                        MangaCover.Book(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .shadow(18.dp, coverShape),
+                            shape = coverShape,
+                            data = ImageRequest.Builder(LocalContext.current)
+                                .data(effectiveCoverModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = stringResource(MR.strings.manga_cover),
+                            onClick = onCoverClick,
+                            onCoverLoaded = { mangaCover, result ->
+                                val image = result.result.image
+                                coverRatio.floatValue = image.height.toFloat() / image.width
+                                onCoverLoaded(mangaCover)
+                            },
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        MangaContentInfo(
+                            title = manga.title,
+                            author = manga.author,
+                            artist = manga.artist,
+                            status = manga.status,
+                            sourceName = sourceName,
+                            isStubSource = isStubSource,
+                            readingTime = readingTime,
+                            isSourceIncognito = isSourceIncognito,
+                            doSearch = doSearch,
+                            librarySearch = librarySearch,
+                            onSourceClick = onSourceClick,
+                            communityRatings = effectiveRatings,
+                            communityRatingFormat = communityRatingFormat,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Box(modifier = modifier) {
         // Backdrop
         val backdropGradientColors = listOf(
             Color.Transparent,
             backgroundColor,
-        )
-        // EaZy Nuvio+ / Chimanew: resilient fallback to local manga cover if remote banner/artwork fails to load
-        var artworkLoadFailed by remember(chosenArtworkModel) { mutableStateOf(false) }
-        val effectiveArtworkModel = if (artworkLoadFailed && chosenArtworkModel != manga) {
-            if (detailsAllowCoverFallback && !isBannerDisabled) manga else null
-        } else {
-            chosenArtworkModel
-        }
-        var bannerAspectRatio by remember(effectiveArtworkModel) { mutableFloatStateOf(0f) }
-
-        val bannerFocusState = rememberBackdropFocusState(
-            cacheKey = effectiveArtworkModel as? String,
-            enabled = heroSmartFraming && !useManualFraming && isWideBanner,
-        )
-        val resolvedBannerAlignment = if (useManualFraming) {
-            manualBannerAlignment(bannerFocalX, bannerFocalY)
-        } else {
-            bannerFocusState.focusedAlignment(Alignment.Center)
-        }
-        val boundedDetailsBannerRequest = rememberBoundedArtworkRequest(
-            model = effectiveArtworkModel,
-            widthPx = detailsBannerW,
-            heightPx = detailsBannerH,
-            scale = Scale.FILL,
-            allowHardware = true,
-            crossfade = false,
         )
 
         key(effectiveArtworkModel, detailsBackdropStyle, detailsPageLayout, detailsBackdropArtwork, activeStyle, detailsBackgroundMode, bannerFocalX, bannerFocalY, bannerZoom) {
@@ -845,20 +1014,6 @@ fun MangaInfoBox(
                     }
                 }
             }
-        }
-
-        val effectiveRatings = if (showCommunityRatings && showRatingsInDetails) {
-            unifiedArtwork?.ratings ?: emptyList()
-        } else {
-            emptyList()
-        }
-
-        val effectiveCoverModel: Any = if (hasCustomCover) {
-            manga
-        } else if (useAnilistArtwork && !unifiedArtwork?.posterUrl.isNullOrBlank()) {
-            unifiedArtwork!!.posterUrl!!
-        } else {
-            manga
         }
 
         // Manga & source info
@@ -2085,7 +2240,8 @@ private fun MangaSummary(
         val scrimPlaceable = scrim.single()
             .measure(Constraints.fixed(width = constraints.maxWidth, height = scrimHeight))
 
-        val currentHeight = shrunkHeight + ((heightDelta + scrimHeight) * animProgress).roundToInt()
+        val collapsedChevronPad = ((scrimHeight * 0.70f) * (1f - animProgress)).roundToInt()
+        val currentHeight = shrunkHeight + collapsedChevronPad + ((heightDelta + scrimHeight) * animProgress).roundToInt()
         layout(constraints.maxWidth, currentHeight) {
             actualPlaceable.place(0, 0)
 
@@ -2108,6 +2264,7 @@ internal fun RowScope.MangaActionButton(
     TextButton(
         onClick = onClick,
         modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         onLongClick = onLongClick,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2121,7 +2278,10 @@ internal fun RowScope.MangaActionButton(
             Text(
                 text = title,
                 color = color,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
         }
@@ -2135,7 +2295,10 @@ fun CommunityRatingBadge(
     format: Int,
     modifier: Modifier = Modifier,
 ) {
-    if (ratings.isEmpty()) return
+    val validRatings = remember(ratings) {
+        ratings.filter { it.score10 > 0f && it.score100 > 0 }
+    }
+    if (validRatings.isEmpty()) return
 
     Row(
         modifier = modifier,
@@ -2143,11 +2306,11 @@ fun CommunityRatingBadge(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (format == 4) {
-            ratings.forEach { rating ->
+            validRatings.forEach { rating ->
                 NuvioRatingBadgeItem(rating = rating, format = format)
             }
         } else {
-            val rating = ratings.first()
+            val rating = validRatings.first()
             NuvioRatingBadgeItem(rating = rating, format = format)
         }
     }

@@ -100,12 +100,15 @@ class CategoryArtworkRulesScreen : Screen() {
 
         val allCoverProviders = listOf(
             "MANGADEX" to stringResource(MR.strings.pref_chimanew_artwork_provider_mangadex),
+            "COMICK" to "ComicK",
             "ANILIST" to stringResource(MR.strings.pref_chimanew_artwork_provider_anilist),
+            "MAL" to "MyAnimeList",
             "BANGUMI" to stringResource(MR.strings.pref_chimanew_artwork_provider_bangumi),
             "BOOKWALKER" to stringResource(MR.strings.pref_chimanew_artwork_provider_bookwalker),
             "NAVER" to stringResource(MR.strings.pref_chimanew_artwork_provider_naver),
             "KUAIKAN" to stringResource(MR.strings.pref_chimanew_artwork_provider_kuaikan),
             "KITSU" to stringResource(MR.strings.pref_chimanew_artwork_provider_kitsu),
+            "RANOBEDB" to "RanobeDB",
             "DEFAULT" to stringResource(MR.strings.pref_chimanew_category_artwork_source_default),
         )
 

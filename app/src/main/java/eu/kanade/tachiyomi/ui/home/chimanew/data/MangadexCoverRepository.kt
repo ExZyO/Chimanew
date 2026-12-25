@@ -270,7 +270,7 @@ class MangadexCoverRepository(
                         "https://uploads.mangadex.org/covers/$id/$coverFileName"
                     } else null
 
-                    if (score > 0 && bestTitleScore > 0) {
+                    if (score >= 1000 || (score > 0 && bestTitleScore > 0)) {
                         scoredCandidates.add(ScoredCandidate(id, score, embeddedCoverUrl, mainTitles.firstOrNull() ?: id))
                     }
                 }

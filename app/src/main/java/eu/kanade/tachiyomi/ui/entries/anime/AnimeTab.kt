@@ -49,7 +49,9 @@ import eu.kanade.tachiyomi.ui.browse.animesource.globalsearch.GlobalAnimeSearchS
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.entries.anime.library.AnimeLibraryScreenModel
 import eu.kanade.tachiyomi.ui.entries.anime.library.AnimeLibrarySettingsScreenModel
+import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
+import eu.kanade.tachiyomi.ui.home.chimanew.components.SiblingEntryPreview
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.library.LibraryModeTitleContent
 import eu.kanade.tachiyomi.ui.library.LibraryViewMode
@@ -260,10 +262,21 @@ fun Screen.AnimeLibraryPanel(
                     showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                     onChangeCurrentPage = screenModel::updateActiveCategoryIndex,
                     onAnimeClicked = { animeId ->
-                        val siblingIds = state.getAnimelibItemsByPage(state.coercedActiveCategoryIndex)
-                            .map { item -> item.libraryAnime.anime.id }
-                        if (siblingIds.isNotEmpty()) {
-                            ChimanewDetailsNavigationContext.setAnimeList(siblingIds)
+                        val siblingEntries = state.getAnimelibItemsByPage(state.coercedActiveCategoryIndex)
+                            .map { item ->
+                                val a = item.libraryAnime.anime
+                                SiblingEntryPreview(
+                                    id = a.id,
+                                    title = a.title,
+                                    ogTitle = a.ogTitle,
+                                    author = a.author,
+                                    thumbnailUrl = a.thumbnailUrl,
+                                    coverLastModified = a.coverLastModified,
+                                    mediaType = MEDIA_TYPE_ANIME,
+                                )
+                            }
+                        if (siblingEntries.isNotEmpty()) {
+                            ChimanewDetailsNavigationContext.setAnimeEntries(siblingEntries)
                         }
                         navigator.push(AnimeScreen(animeId))
                     },

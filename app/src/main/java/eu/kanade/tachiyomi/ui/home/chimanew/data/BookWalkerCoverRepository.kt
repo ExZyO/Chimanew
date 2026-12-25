@@ -21,6 +21,7 @@ data class BookWalkerArtwork(
     val coverUrl: String? = null,
     val title: String? = null,
     val bookId: String? = null,
+    val extraCovers: List<String> = emptyList(),
 )
 
 class BookWalkerCoverRepository(
@@ -64,14 +65,23 @@ class BookWalkerCoverRepository(
                 val html = response.body.string()
                 if (html.isBlank()) return@withContext null
 
-                // Extract BookWalker digital cover image
-                val thumbMatch = THUMB_ID_REGEX.find(html)
-                val bookId = thumbMatch?.groupValues?.get(1)
-                val coverUrl = if (!bookId.isNullOrBlank()) {
-                    "https://c.bookwalker.jp/thumbnailImage_$bookId.jpg"
+                // Extract up to 6 distinct BookWalker digital tankobon cover images (OmniTrack parity)
+                val thumbMatches = THUMB_ID_REGEX.findAll(html).toList()
+                val bookId = thumbMatches.firstOrNull()?.groupValues?.getOrNull(1)
+                val thumbUrls = thumbMatches
+                    .map { "https://c.bookwalker.jp/thumbnailImage_${it.groupValues[1]}.jpg" }
+                    .distinct()
+                    .take(6)
+                val allUrls = if (thumbUrls.isNotEmpty()) {
+                    thumbUrls
                 } else {
-                    DATA_ORIGINAL_REGEX.find(html)?.groupValues?.get(1)
+                    DATA_ORIGINAL_REGEX.findAll(html)
+                        .map { it.groupValues[1] }
+                        .distinct()
+                        .take(6)
+                        .toList()
                 }
+                val coverUrl = allUrls.firstOrNull()
 
                 if (!coverUrl.isNullOrBlank()) {
                     val artwork = BookWalkerArtwork(
@@ -79,6 +89,7 @@ class BookWalkerCoverRepository(
                         coverUrl = coverUrl,
                         title = query,
                         bookId = bookId,
+                        extraCovers = allUrls.drop(1),
                     )
                     cache[key] = artwork
                     ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "BookWalker") {

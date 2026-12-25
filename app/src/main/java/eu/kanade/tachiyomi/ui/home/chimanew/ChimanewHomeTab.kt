@@ -105,6 +105,7 @@ import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen
 import eu.kanade.tachiyomi.ui.entries.anime.track.AnimeTrackInfoDialogHomeScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
+import eu.kanade.tachiyomi.ui.home.chimanew.components.SiblingEntryPreview
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioHeroSection
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioMangaShelf
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioQuickTrackerSheet
@@ -236,18 +237,26 @@ data object ChimanewHomeTab : Tab {
                     else -> navigator.push(GlobalSearchScreen(item.title))
                 }
             } else {
-                val allHomeIds = (state.heroItems + state.shelves.flatMap { it.items })
+                val allHomeEntries = (state.heroItems + state.shelves.flatMap { it.items })
                     .filter { !it.isDiscovery && it.mediaType == item.mediaType }
-                    .map { it.mangaId }
-                    .distinct()
+                    .distinctBy { it.mangaId }
+                    .map { homeItem ->
+                        SiblingEntryPreview(
+                            id = homeItem.mangaId,
+                            title = homeItem.title,
+                            thumbnailUrl = homeItem.highResCoverUrl ?: homeItem.coverUrl,
+                            bannerUrl = homeItem.highResBannerUrl,
+                            mediaType = homeItem.mediaType,
+                        )
+                    }
                 when (item.mediaType) {
                     MEDIA_TYPE_ANIME -> {
-                        ChimanewDetailsNavigationContext.setAnimeList(allHomeIds)
+                        ChimanewDetailsNavigationContext.setAnimeEntries(allHomeEntries)
                         navigator.push(AnimeScreen(item.mangaId))
                     }
                     MEDIA_TYPE_NOVEL -> screenModel.openNovelDetails(item.mangaId) { navigator.push(it) }
                     else -> {
-                        ChimanewDetailsNavigationContext.setMangaList(allHomeIds)
+                        ChimanewDetailsNavigationContext.setMangaEntries(allHomeEntries)
                         navigator.push(MangaScreen(item.mangaId))
                     }
                 }
