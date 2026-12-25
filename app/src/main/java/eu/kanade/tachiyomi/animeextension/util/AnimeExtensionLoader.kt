@@ -16,10 +16,14 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
+import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
 import mihon.domain.animeextensionrepo.interactor.GetAnimeExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepo
@@ -56,6 +60,9 @@ internal object AnimeExtensionLoader {
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0)
 
     private const val PRIVATE_EXTENSION_EXTENSION = "ext"
+
+    // Cap concurrent extension DEX/icon loading (was uncapped fan-out).
+    private val loadSemaphore = Semaphore(4)
 
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "anime_exts")
 
@@ -105,14 +112,11 @@ internal object AnimeExtensionLoader {
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }
 
-    fun loadExtensions(context: Context): List<AnimeLoadResult> {
+    suspend fun loadExtensions(context: Context): List<AnimeLoadResult> = coroutineScope {
         val pkgManager = context.packageManager
 
-        val installedPkgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pkgManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(PACKAGE_FLAGS.toLong()))
-        } else {
-            pkgManager.getInstalledPackages(PACKAGE_FLAGS)
-        }
+        // Shared with the manga loader: one getInstalledPackages Binder IPC.
+        val installedPkgs = ExtensionLoader.getInstalledPackages(context)
 
         val sharedExtPkgs = installedPkgs
             .asSequence()
@@ -135,24 +139,22 @@ internal object AnimeExtensionLoader {
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
             .orEmpty()
 
+        val privateByPkg = privateExtPkgs.associateBy { it.packageInfo.packageName }
         val extPkgs = (sharedExtPkgs + privateExtPkgs)
             .distinctBy { it.packageInfo.packageName }
             .mapNotNull { sharedPkg ->
-                val privatePkg = privateExtPkgs
-                    .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
-                selectExtensionPackage(sharedPkg, privatePkg)
+                selectExtensionPackage(sharedPkg, privateByPkg[sharedPkg.packageInfo.packageName])
             }
             .toList()
 
-        if (extPkgs.isEmpty()) return emptyList()
+        if (extPkgs.isEmpty()) return@coroutineScope emptyList()
 
-        return runBlocking {
-            val extRepos = getAnimeExtensionRepo.getAll()
-            val deferred = extPkgs.map {
-                async { loadExtension(context, it, extRepos) }
+        val extRepos = getAnimeExtensionRepo.getAll()
+        extPkgs.map {
+            async(Dispatchers.IO) {
+                loadSemaphore.withPermit { loadExtension(context, it, extRepos) }
             }
-            deferred.awaitAll()
-        }
+        }.awaitAll()
     }
 
     suspend fun loadExtensionFromPkgName(context: Context, pkgName: String): AnimeLoadResult {
