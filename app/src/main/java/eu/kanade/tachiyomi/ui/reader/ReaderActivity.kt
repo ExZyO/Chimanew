@@ -67,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import chimahon.MediaInfo
+import eu.kanade.tachiyomi.ui.dictionary.OcrSelectionPanel
+import eu.kanade.tachiyomi.ui.dictionary.OcrSelectionPanelState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -96,6 +98,7 @@ import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.reader.ChapterListDialog
 import eu.kanade.presentation.reader.DisplayRefreshHost
+import eu.kanade.presentation.reader.OcrSearchDialog
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.OcrRegionSelector
 import eu.kanade.presentation.reader.ReaderContentOverlay
@@ -107,6 +110,7 @@ import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
 import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.connections.discord.ReaderData
@@ -116,7 +120,7 @@ import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
-import eu.kanade.tachiyomi.ui.dictionary.DictionaryPopupWebViewWarmup
+import eu.kanade.tachiyomi.ui.dictionary.DictionaryNativeWarmup
 import eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences
 import eu.kanade.tachiyomi.ui.dictionary.cropAroundAnchor
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -195,6 +199,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -250,6 +255,8 @@ class ReaderActivity : BaseActivity() {
 
     private var ocrPopupState by mutableStateOf<OcrPopupState?>(null)
     private var ocrPopupVisible by mutableStateOf(false)
+    /** Entry navigator published by the native dictionary popup, for volume-key parity. */
+    private var ocrNativeNavigate: ((Int) -> Unit)? = null
     private var ocrSelectionPanelState by mutableStateOf<OcrSelectionPanelState?>(null)
     private var ocrRegionSelecting by mutableStateOf(false)
     private var ocrRegionScanning by mutableStateOf(false)
@@ -295,6 +302,45 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    private var pendingMokuroExport: Pair<String, String>? = null
+    private val createMokuroDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val payload = pendingMokuroExport
+        pendingMokuroExport = null
+        if (uri == null || payload == null) return@registerForActivityResult
+        val (fileName, content) = payload
+        lifecycleScope.launchIO {
+            val ok = runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: error("Cannot open destination")
+            }.isSuccess
+            withUIContext {
+                if (ok) {
+                    toast(stringResource(MR.strings.export_mokuro_success, fileName))
+                } else {
+                    toast(MR.strings.unknown_error)
+                }
+            }
+        }
+    }
+
+    private fun exportCurrentChapterMokuro() {
+        lifecycleScope.launchIO {
+            val exported = viewModel.exportCurrentChapterMokuro()
+            withUIContext {
+                if (exported == null) {
+                    toast(MR.strings.export_mokuro_empty)
+                } else {
+                    pendingMokuroExport = exported
+                    createMokuroDocumentLauncher.launch(exported.first)
+                }
+            }
+        }
+    }
+
     data class OcrPopupState(
         val lookupString: String,
         val fullText: String,
@@ -309,14 +355,6 @@ class ReaderActivity : BaseActivity() {
         val mediaInfo: chimahon.MediaInfo? = null,
         val sourcePage: ReaderPage? = null,
         val deferredLookup: kotlinx.coroutines.Deferred<chimahon.DictionaryRepository.LookupResult2>? = null,
-    )
-
-    private data class OcrSelectionPanelState(
-        val text: String,
-        val anchorX: Float,
-        val anchorY: Float,
-        val anchorWidth: Float,
-        val anchorHeight: Float,
     )
 
     var isScrollingThroughPages = false
@@ -368,8 +406,9 @@ class ReaderActivity : BaseActivity() {
                 val dictPaths = eu.kanade.tachiyomi.ui.dictionary.getDictionaryPaths(this@ReaderActivity, profile)
                 cachedActiveProfile = profile
                 cachedTermPaths = dictPaths
+                cachedTermPathsRevision = dictPaths.revision
                 dictionaryRepository.warmUp(dictPaths, profile.id)
-                DictionaryPopupWebViewWarmup.warm(this@ReaderActivity, profile.languageCode)
+                DictionaryNativeWarmup.warm(this@ReaderActivity)
             }
 
             lifecycleScope.launch {
@@ -397,7 +436,7 @@ class ReaderActivity : BaseActivity() {
         setContentView(binding.root)
         binding.setComposeOverlay()
         if (shouldWarmOcrResources) {
-            DictionaryPopupWebViewWarmup.warm(this)
+            DictionaryNativeWarmup.warm(this)
         }
 
         if (viewModel.needsInit()) {
@@ -469,7 +508,7 @@ class ReaderActivity : BaseActivity() {
                         displayRefreshHost.flash()
                     }
                     ReaderViewModel.Event.InitializeOcrResources -> {
-                        DictionaryPopupWebViewWarmup.warm(this, cachedActiveProfile?.languageCode.orEmpty())
+                        DictionaryNativeWarmup.warm(this)
                     }
                     is ReaderViewModel.Event.SetOrientation -> {
                         setOrientation(event.orientation)
@@ -540,6 +579,7 @@ class ReaderActivity : BaseActivity() {
                     OcrSelectionPanel(
                         state = selectionState,
                         onDismiss = ::dismissOcrSelectionPanel,
+                        isScreenCoordinates = true,
                     )
                 }
                 if (ocrRegionSelecting) {
@@ -692,6 +732,19 @@ class ReaderActivity : BaseActivity() {
                     )
                 }
 
+                ReaderViewModel.Dialog.OcrSearch -> {
+                    OcrSearchDialog(
+                        onDismissRequest = onDismissRequest,
+                        totalPages = state.totalPages.coerceAtLeast(0),
+                        loadPages = viewModel::loadCurrentChapterOcrSearchPages,
+                        onSelectPage = { pageIndex ->
+                            onDismissRequest()
+                            viewModel.showMenus(false)
+                            moveToPageIndex(pageIndex)
+                        },
+                    )
+                }
+
                 ReaderViewModel.Dialog.AutoScrollHelp -> AlertDialog(
                     onDismissRequest = onDismissRequest,
                     confirmButton = {
@@ -750,16 +803,10 @@ class ReaderActivity : BaseActivity() {
             dismissOcrSelectionPanel()
         }
 
-        // The popup WebView is warmed by DictionaryPopupWebViewWarmup without being
-        // attached to the reader root during startup.
         val popupState = ocrPopupState
         if (popupState != null || ocrPopupVisible) {
             val defaultProfile = chimahon.anki.AnkiProfile.EMPTY
             val defaultRepo = remember { dictionaryRepository }
-            val renderer by remember { Injekt.get<DictionaryPreferences>() }.renderer().collectAsState()
-            val defaultWebView = if (renderer == DictionaryPreferences.RENDERER_WEBVIEW) {
-                remember { ocrWebView ?: createOcrWebView(this@ReaderActivity).also { ocrWebView = it } }
-            } else null
 
             OcrLookupPopup(
                 visible = ocrPopupVisible,
@@ -769,7 +816,6 @@ class ReaderActivity : BaseActivity() {
                 onDismiss = {
                     ocrPopupVisible = false
                 },
-                webView = defaultWebView,
                 repository = popupState?.repository ?: defaultRepo,
                 anchorX = popupState?.anchorX ?: 0f,
                 anchorY = popupState?.anchorY ?: 0f,
@@ -799,6 +845,19 @@ class ReaderActivity : BaseActivity() {
                         bitmap
                     }
                 },
+                onRequestCover = {
+                    withContext(Dispatchers.IO) {
+                        val m = viewModel.state.value.manga ?: return@withContext null
+                        val coverCache = Injekt.get<CoverCache>()
+                        val customFile = coverCache.getCustomCoverFile(m.id).takeIf { it.isFile }
+                        val cacheFile = customFile
+                            ?: coverCache.getCoverFile(m.thumbnailUrl)?.takeIf { it.isFile }
+                        cacheFile?.let { runCatching { it.readBytes() }.getOrNull() }
+                            ?: m.thumbnailUrl?.removePrefix("file://")?.let { path ->
+                                File(path).takeIf { it.isFile }?.let { f -> runCatching { f.readBytes() }.getOrNull() }
+                            }
+                    }
+                },
                 onCropTriggered = { noteId, glossaryIndex ->
                     pendingNoteId = noteId
                     pendingGlossaryIndex = glossaryIndex
@@ -806,19 +865,12 @@ class ReaderActivity : BaseActivity() {
                 },
                 initialLookupDeferred = if (ocrPopupVisible) popupState?.deferredLookup else null,
                 usePopup = false,
+                onNativeNavigateReady = { ocrNativeNavigate = it },
                 activeProfile = popupState?.activeProfile ?: defaultProfile,
                 onTermMatched = { charCount, _ ->
                     val viewer = viewModel.state.value.viewer
                     val anchorRect: android.graphics.RectF? = if (viewer is WebtoonViewer) {
-                        var rect: android.graphics.RectF? = null
-                        for (i in 0 until viewer.recycler.childCount) {
-                            val h = viewer.recycler.getChildViewHolder(viewer.recycler.getChildAt(i)) as? WebtoonPageHolder
-                            if (h?.hasActiveOcrBlock == true) {
-                                rect = h.refineActiveOcrBlock(charCount)
-                                break
-                            }
-                        }
-                        rect
+                        viewer.refineActiveOcrBlock(charCount)
                     } else if (viewer is PagerViewer) {
                         var rect: android.graphics.RectF? = null
                         for (i in 0 until viewer.pager.childCount) {
@@ -853,15 +905,10 @@ class ReaderActivity : BaseActivity() {
                     viewer.onShowOcrPopup = { lookupString, fullText, charOffset, anchorX, anchorY, anchorWidth, anchorHeight, isVertical, _, sourcePage ->
                         val (activeProfile, deferredLookup, profilingId) = preDeferLookup(lookupString)
 
-                        // Native publishes before the result lands, so the popup window's first
-                        // composition (hundreds of ms cold) overlaps the running lookup instead of
-                        // serializing ahead of the render plan. WebView keeps the old order: its
-                        // completed deferred takes the synchronous publish path.
-                        val earlyPublish = Injekt.get<DictionaryPreferences>().renderer().get() != DictionaryPreferences.RENDERER_WEBVIEW
-                        if (earlyPublish) {
-                            publishOcrPopup(profilingId, lookupString, fullText, charOffset, anchorX, anchorY,
-                                anchorWidth, anchorHeight, isVertical, sourcePage, activeProfile, deferredLookup)
-                        }
+                        // Publish before the result lands so the popup window's first composition
+                        // overlaps the running lookup instead of serializing ahead of the render plan.
+                        publishOcrPopup(profilingId, lookupString, fullText, charOffset, anchorX, anchorY,
+                            anchorWidth, anchorHeight, isVertical, sourcePage, activeProfile, deferredLookup)
 
                         lifecycleScope.launch(Dispatchers.Default) {
                             val result = try { deferredLookup.await() } catch (_: Exception) { null }
@@ -880,22 +927,15 @@ class ReaderActivity : BaseActivity() {
                                 null as android.graphics.RectF?
                             }
 
-                            if (earlyPublish) {
-                                // The popup is still invisible until its content is ready, so
-                                // repositioning onto the matched word is never seen.
-                                if (rect != null) withContext(Dispatchers.Main) {
-                                    ocrPopupState = ocrPopupState?.copy(
-                                        anchorX = rect.left,
-                                        anchorY = rect.top,
-                                        anchorWidth = rect.width(),
-                                        anchorHeight = rect.height(),
-                                    )
-                                }
-                            } else {
-                                publishOcrPopup(profilingId, lookupString, fullText, charOffset,
-                                    rect?.left ?: anchorX, rect?.top ?: anchorY,
-                                    rect?.width() ?: anchorWidth, rect?.height() ?: anchorHeight,
-                                    isVertical, sourcePage, activeProfile, deferredLookup)
+                            // The popup is still invisible until its content is ready, so
+                            // repositioning onto the matched word is never seen.
+                            if (rect != null) withContext(Dispatchers.Main) {
+                                ocrPopupState = ocrPopupState?.copy(
+                                    anchorX = rect.left,
+                                    anchorY = rect.top,
+                                    anchorWidth = rect.width(),
+                                    anchorHeight = rect.height(),
+                                )
                             }
                         }
                     }
@@ -925,11 +965,8 @@ class ReaderActivity : BaseActivity() {
                     viewer.onShowOcrPopup = { lookupString, fullText, charOffset, anchorX, anchorY, anchorWidth, anchorHeight, isVertical, _, sourcePage ->
                         val (activeProfile, deferredLookup, profilingId) = preDeferLookup(lookupString)
 
-                        val earlyPublish = Injekt.get<DictionaryPreferences>().renderer().get() != DictionaryPreferences.RENDERER_WEBVIEW
-                        if (earlyPublish) {
-                            publishOcrPopup(profilingId, lookupString, fullText, charOffset, anchorX, anchorY,
-                                anchorWidth, anchorHeight, isVertical, sourcePage, activeProfile, deferredLookup)
-                        }
+                        publishOcrPopup(profilingId, lookupString, fullText, charOffset, anchorX, anchorY,
+                            anchorWidth, anchorHeight, isVertical, sourcePage, activeProfile, deferredLookup)
 
                         lifecycleScope.launch(Dispatchers.Default) {
                             val result = try { deferredLookup.await() } catch (_: Exception) { null }
@@ -943,20 +980,13 @@ class ReaderActivity : BaseActivity() {
                                 null as android.graphics.RectF?
                             }
 
-                            if (earlyPublish) {
-                                if (rect != null) withContext(Dispatchers.Main) {
-                                    ocrPopupState = ocrPopupState?.copy(
-                                        anchorX = rect.left,
-                                        anchorY = rect.top,
-                                        anchorWidth = rect.width(),
-                                        anchorHeight = rect.height(),
-                                    )
-                                }
-                            } else {
-                                publishOcrPopup(profilingId, lookupString, fullText, charOffset,
-                                    rect?.left ?: anchorX, rect?.top ?: anchorY,
-                                    rect?.width() ?: anchorWidth, rect?.height() ?: anchorHeight,
-                                    isVertical, sourcePage, activeProfile, deferredLookup)
+                            if (rect != null) withContext(Dispatchers.Main) {
+                                ocrPopupState = ocrPopupState?.copy(
+                                    anchorX = rect.left,
+                                    anchorY = rect.top,
+                                    anchorWidth = rect.width(),
+                                    anchorHeight = rect.height(),
+                                )
                             }
                         }
                     }
@@ -980,108 +1010,6 @@ class ReaderActivity : BaseActivity() {
                         runOnUiThread { ocrPopupVisible = false }
                     }
                 }
-            }
-        }
-    }
-
-    @Composable
-    private fun BoxScope.OcrSelectionPanel(
-        state: OcrSelectionPanelState,
-        onDismiss: () -> Unit,
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(10f),
-        ) {
-            val density = LocalDensity.current
-            val rootView = LocalView.current
-            val rootLocation = remember { IntArray(2) }
-            rootView.getLocationOnScreen(rootLocation)
-
-            val margin = 16.dp
-            val availableWidth = (maxWidth - 32.dp).coerceAtLeast(1.dp)
-            val panelWidth = minOf(availableWidth, 360.dp)
-            val availableHeight = (maxHeight - 32.dp).coerceAtLeast(1.dp)
-            val panelMaxHeight = minOf(availableHeight, 280.dp)
-
-            val anchorCenterX = with(density) {
-                (state.anchorX + state.anchorWidth / 2f - rootLocation[0]).toDp()
-            }
-            val anchorTop = with(density) {
-                (state.anchorY - rootLocation[1]).toDp()
-            }
-            val anchorHeight = with(density) {
-                state.anchorHeight.toDp()
-            }
-
-            val xUpperBound = (maxWidth - panelWidth - margin).let {
-                if (it > margin) it else margin
-            }
-            val requestedX = anchorCenterX - panelWidth / 2
-            val panelX = requestedX.coerceIn(margin, xUpperBound)
-
-            val belowY = anchorTop + anchorHeight + 8.dp
-            val aboveY = anchorTop - panelMaxHeight - 8.dp
-            val fitsBelow = belowY + panelMaxHeight + margin <= maxHeight
-            val requestedY = if (fitsBelow) belowY else aboveY
-            val yUpperBound = (maxHeight - panelMaxHeight - margin).let {
-                if (it > margin) it else margin
-            }
-            val panelY = requestedY.coerceIn(margin, yUpperBound)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-
-            val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-            val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f).toArgb()
-            val textPaddingPx = with(density) { 14.dp.toPx().toInt() }
-
-            Surface(
-                modifier = Modifier
-                    .offset(x = panelX, y = panelY)
-                    .width(panelWidth)
-                    .heightIn(max = panelMaxHeight),
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 8.dp,
-            ) {
-                AndroidView(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = panelMaxHeight),
-                    factory = { context ->
-                        TextView(context).apply {
-                            setTextIsSelectable(true)
-                            textSize = 18f
-                            setLineSpacing(0f, 1.12f)
-                            setPadding(textPaddingPx, textPaddingPx, textPaddingPx, textPaddingPx)
-                            setBackgroundColor(Color.TRANSPARENT)
-                            isFocusable = true
-                            isFocusableInTouchMode = true
-                        }
-                    },
-                    update = { textView ->
-                        if (textView.text.toString() != state.text) {
-                            textView.text = state.text
-                        }
-                        textView.setTextColor(textColor)
-                        textView.highlightColor = highlightColor
-                        textView.post {
-                            if (!textView.hasFocus()) {
-                                textView.requestFocus()
-                            }
-                        }
-                    },
-                )
             }
         }
     }
@@ -1122,7 +1050,6 @@ class ReaderActivity : BaseActivity() {
     override fun onDestroy() {
         super.onDestroy()
         viewModel.state.value.viewer?.destroy()
-        releaseOcrResources()
         config = null
         menuToggleToast?.cancel()
         readingModeToast?.cancel()
@@ -1306,7 +1233,7 @@ class ReaderActivity : BaseActivity() {
     private fun toggleOcrFromReader() {
         val enabled = viewModel.toggleOcrEnabled()
         if (enabled) {
-            DictionaryPopupWebViewWarmup.warm(this, cachedActiveProfile?.languageCode.orEmpty())
+            DictionaryNativeWarmup.warm(this)
             lifecycleScope.launchIO {
                 val prefs = Injekt.get<DictionaryPreferences>()
                 val manga = viewModel.manga
@@ -1320,8 +1247,8 @@ class ReaderActivity : BaseActivity() {
                 val dictPaths = eu.kanade.tachiyomi.ui.dictionary.getDictionaryPaths(this@ReaderActivity, profile)
                 cachedActiveProfile = profile
                 cachedTermPaths = dictPaths
+                cachedTermPathsRevision = dictPaths.revision
                 dictionaryRepository.warmUp(dictPaths, profile.id)
-                DictionaryPopupWebViewWarmup.warm(this@ReaderActivity, profile.languageCode)
             }
         }
         when (val viewer = viewModel.state.value.viewer) {
@@ -1392,16 +1319,15 @@ class ReaderActivity : BaseActivity() {
         if (ocrPopupVisible) {
             ocrPopupState?.let {
                 if (event.action == KeyEvent.ACTION_DOWN &&
-                    Injekt.get<DictionaryPreferences>().volumeKeyNavigation().get() &&
-                    Injekt.get<DictionaryPreferences>().renderer().get() == DictionaryPreferences.RENDERER_WEBVIEW
+                    Injekt.get<DictionaryPreferences>().volumeKeyNavigation().get()
                 ) {
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_VOLUME_UP -> {
-                            ocrWebView?.evaluateJavascript("window.DictionaryRenderer?.navigate(-1);", null)
+                            ocrNativeNavigate?.invoke(-1)
                             return true
                         }
                         KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                            ocrWebView?.evaluateJavascript("window.DictionaryRenderer?.navigate(1);", null)
+                            ocrNativeNavigate?.invoke(1)
                             return true
                         }
                     }
@@ -1604,6 +1530,8 @@ class ReaderActivity : BaseActivity() {
             mokuroAvailable = viewModel.isMokuroAvailable(),
             onToggleOcr = ::toggleOcrFromReader,
             onSelectOcrSource = ::selectOcrSourceFromReader,
+            onSearchOcr = viewModel::openOcrSearchDialog,
+            onExportMokuro = ::exportCurrentChapterMokuro.takeIf { state.currentChapter != null },
             onClickSettings = viewModel::openSettingsDialog,
             onClickMangaStats = viewModel::openMangaStatsSheet,
             // SY -->
@@ -2584,9 +2512,21 @@ class ReaderActivity : BaseActivity() {
             logcat(LogPriority.DEBUG) { "Fields to update: $fields" }
 
             if (fields.isNotEmpty()) {
-                logcat(LogPriority.DEBUG) { "Calling updateNoteFields for note $noteId" }
-                bridge.updateNoteFields(noteId, fields)
-                logcat(LogPriority.DEBUG) { "updateNoteFields completed" }
+                val overwriteModes = activeProfile.ankiFieldOverwriteModeMap()
+                val fieldsToUpdate = if (
+                    activeProfile.ankiDupAction == "overwrite" &&
+                    chimahon.anki.AnkiCardCreator.hasNonOverwriteMode(fields, overwriteModes)
+                ) {
+                    val existingFields = bridge.getNoteFields(noteId)
+                    chimahon.anki.AnkiCardCreator.mergeNoteFields(existingFields, fields, overwriteModes)
+                } else {
+                    fields
+                }
+                if (fieldsToUpdate.isNotEmpty()) {
+                    logcat(LogPriority.DEBUG) { "Calling updateNoteFields for note $noteId" }
+                    bridge.updateNoteFields(noteId, fieldsToUpdate)
+                    logcat(LogPriority.DEBUG) { "updateNoteFields completed" }
+                }
                 withUIContext {
                     toast(MR.strings.anki_card_added)
                 }
@@ -2605,21 +2545,11 @@ class ReaderActivity : BaseActivity() {
     }
 
     // ==================== Dictionary Popup State ====================
-    private var ocrWebView: android.webkit.WebView? = null
     private val dictionaryRepository: chimahon.DictionaryRepository by injectLazy()
-
-    private fun ensureOcrResources() {
-        if (Injekt.get<DictionaryPreferences>().renderer().get() != DictionaryPreferences.RENDERER_WEBVIEW) return
-        ocrWebView ?: createOcrWebView(this).also { ocrWebView = it }
-    }
-
-    private fun releaseOcrResources() {
-        DictionaryPopupWebViewWarmup.recycle(this, ocrWebView)
-        ocrWebView = null
-    }
 
     private var cachedActiveProfile: chimahon.anki.AnkiProfile? = null
     private var cachedTermPaths: chimahon.DictionaryPaths? = null
+    private var cachedTermPathsRevision: Long = 0L
 
     private fun getOrRefreshLookupPaths(): Pair<chimahon.anki.AnkiProfile, chimahon.DictionaryPaths> {
         val prefs = Injekt.get<eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences>()
@@ -2633,9 +2563,13 @@ class ReaderActivity : BaseActivity() {
                 sourceLang = sourceLang,
             ).also { cachedActiveProfile = it }
         }
-        val paths = cachedTermPaths
+        val dirRevision = java.io.File(getExternalFilesDir(null), "dictionaries").lastModified()
+        val paths = cachedTermPaths?.takeIf { cachedTermPathsRevision == dirRevision }
             ?: eu.kanade.tachiyomi.ui.dictionary.getDictionaryPaths(this, profile)
-                .also { cachedTermPaths = it }
+                .also {
+                    cachedTermPaths = it
+                    cachedTermPathsRevision = dirRevision
+                }
         return profile to paths
     }
 
@@ -2658,7 +2592,6 @@ class ReaderActivity : BaseActivity() {
         val mediaInfo = if (state.manga != null && state.currentChapter != null) {
             chimahon.MediaInfo(mangaTitle = state.manga!!.title, chapterName = state.currentChapter!!.chapter.name)
         } else null
-        chimahon.diagnostics.LookupProfiler.section(profilingId, "host.resources") { ensureOcrResources() }
         chimahon.diagnostics.LookupProfiler.mark(profilingId, "host.popup.publish")
         ocrPopupState = OcrPopupState(
             lookupString, fullText, charOffset, dictionaryRepository,
@@ -2694,11 +2627,5 @@ class ReaderActivity : BaseActivity() {
             )
         }
         return Triple(profile, deferred, profilingId)
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun createOcrWebView(ctx: Context): android.webkit.WebView {
-        val profileLang = getOrRefreshLookupPaths().first.languageCode
-        return DictionaryPopupWebViewWarmup.acquire(ctx, profileLang)
     }
 }

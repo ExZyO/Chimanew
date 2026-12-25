@@ -14,9 +14,13 @@ object DictionaryCore {
     fun ensureLoaded() = Unit
 
     external fun closeContext(handle: Long)
-    external fun openBatch(css: Array<String>, fontSize: Float, dark: Boolean, expandDetails: Boolean): Long
+    external fun openBatch(css: Array<String>, fontSize: Float, dark: Boolean, expandDetails: Boolean,
+        compactGlossary: Boolean, language: String, openDetails: IntArray?, defaultFontFamily: String,
+        eInkMode: Boolean): Long
     external fun prepareDrawing(context: Long, sources: Array<String>, typedSources: Array<ByteBuffer?>, sheets: IntArray, widths: FloatArray,
-        foreground: Int, border: Int): Long
+        definitionIndices: IntArray?, dictionaryNames: Array<String>?, foreground: Int, border: Int): Long
+    external fun resolveChromeStyles(css: String, fontSize: Float, dark: Boolean, eInk: Boolean, compactGlossary: Boolean,
+        defaultFg: Int, defaultBg: Int, defaultBorder: Int, defaultAccent: Int, defaultOnAccent: Int): IntArray?
     external fun profileBegin(id: Long)
     external fun profileEnd()
     external fun drawingTimings(handle: Long): FloatArray
@@ -36,4 +40,8 @@ object DictionaryCore {
     external fun hitAt(handle: Long, source: Int, x: Float, y: Float): Array<String>?
     external fun selectionRects(handle: Long, source: Int, offset: Int, codePoints: Int): FloatArray
     external fun sourceText(handle: Long, source: Int): String?
+    external fun nearestCharRange(handle: Long, source: Int, x: Float, y: Float): IntArray?
+    external fun sourceBounds(handle: Long, source: Int): IntArray?
+    external fun rangeRects(handle: Long, source: Int, startOffset: Int, endOffset: Int): FloatArray
+    external fun rangeText(handle: Long, source: Int, startOffset: Int, endOffset: Int): String?
 }

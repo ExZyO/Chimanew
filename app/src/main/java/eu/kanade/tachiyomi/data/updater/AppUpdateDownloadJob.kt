@@ -60,6 +60,12 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
 
     // KMK -->
     private val exhPreferences = Injekt.get<ExhPreferences>()
+
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
+
+    @Volatile
+    private var cancelledByUser: Boolean = false
     // KMK <--
 
     override suspend fun doWork(): Result {
@@ -98,13 +104,15 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         instance = WeakReference(this)
         // KMK <--
 
-        withIOContext {
-            downloadApk(title, url)
+        try {
+            withIOContext {
+                downloadApk(title, url)
+            }
+        } finally {
+            // KMK -->
+            instance = null
+            // KMK <--
         }
-
-        // KMK -->
-        instance = null
-        // KMK <--
 
         return Result.success()
     }
@@ -180,8 +188,18 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
             // KMK <--
 
             // KMK -->
-            network.downloadFileWithResume(url, apkFile, progressListener)
-            if (isStopped) {
+            network.downloadFileWithResume(
+                url = url,
+                outputFile = apkFile,
+                progressListener = progressListener,
+                shouldCancel = { isStopped || cancelledByUser },
+                onCallCreated = { call ->
+                    activeCall = call
+                    if (isStopped || cancelledByUser) call.cancel()
+                },
+            )
+            if (isStopped || cancelledByUser) {
+                notifier.cancel()
                 cancel()
                 return@coroutineScope
             }
@@ -208,6 +226,7 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
             xLogE("App update stopped:", e)
             val shouldCancel = e is CancellationException ||
                 isStopped ||
+                cancelledByUser ||
                 (e is StreamResetException && e.errorCode == ErrorCode.CANCEL)
             if (shouldCancel) {
                 notifier.cancel()
@@ -220,6 +239,8 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
                     // KMK <--
                 )
             }
+        } finally {
+            activeCall = null
         }
     }
 
@@ -361,7 +382,12 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         }
 
         fun stop(context: Context) {
+            instance?.get()?.let { job ->
+                job.cancelledByUser = true
+                job.activeCall?.cancel()
+            }
             context.workManager.cancelUniqueWork(TAG)
+            AppUpdateNotifier(context).cancel()
         }
     }
 }

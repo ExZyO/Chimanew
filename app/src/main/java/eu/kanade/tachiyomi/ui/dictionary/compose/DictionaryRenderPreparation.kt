@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.dictionary.compose
 
 import android.content.Context
+import android.graphics.Typeface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
@@ -11,13 +12,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import chimahon.DictionaryStyle
 import chimahon.LookupResult
 import chimahon.anki.AnkiProfile
 import chimahon.diagnostics.LookupProfiler
+import chimahon.novel.data.FontManager
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences
 import eu.kanade.tachiyomi.ui.dictionary.getDictionaryColorScheme
+import eu.kanade.tachiyomi.ui.dictionary.getDictionarySourceTitle
 import eu.kanade.tachiyomi.ui.dictionary.getDictionaryTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -38,6 +43,7 @@ internal data class DictionaryRenderAppearance(
     val colorScheme: ColorScheme, val isDark: Boolean, val isAmoled: Boolean,
     val seedColor: Int, val bg: Color, val onBg: Color, val accent: Color,
     val secondary: Color, val border: Color, val hover: Color, val variables: Map<String, String>,
+    val eInk: Boolean = false,
 )
 
 @Composable
@@ -62,7 +68,7 @@ internal fun rememberDictionaryRenderAppearance(eInkMode: Boolean): DictionaryRe
             fg, if (eInkMode) fg else colors.primary, if (eInkMode) fg else colors.onSurfaceVariant,
             if (eInkMode) fg else if (amoled && dark) Color.White.copy(alpha = 0.10f) else colors.outlineVariant,
             if (eInkMode) { if (dark) Color.Black else Color.White } else if (amoled && dark) Color.White.copy(alpha = 0.07f) else colors.surfaceVariant,
-            dictionaryThemeVars(colors, dark, amoled))
+            dictionaryThemeVars(colors, dark, amoled), eInkMode)
     }
 }
 
@@ -70,17 +76,34 @@ internal fun rememberDictionaryRenderAppearance(eInkMode: Boolean): DictionaryRe
 internal fun rememberDictionaryPlanBuilder(width: Int, fontSize: Int, eInkMode: Boolean,
     customCss: String, profile: AnkiProfile, groupTerms: Boolean,
     cardOptions: NativeCardOptions = NativeCardOptions(),
-    suppliedAppearance: DictionaryRenderAppearance? = null): DictionaryPlanBuilder {
+    suppliedAppearance: DictionaryRenderAppearance? = null,
+    compactGlossary: Boolean = false,
+    compactTags: Boolean = false): DictionaryPlanBuilder {
     val context = LocalContext.current
     val environment = LocalDictionaryRenderEnvironment.current
     val appearance = suppliedAppearance ?: rememberDictionaryRenderAppearance(eInkMode)
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val resolver = LocalFontFamilyResolver.current
-    return remember(context, environment, appearance, density, direction, resolver, width, fontSize, customCss, profile, groupTerms, cardOptions) {
+    val prefs = remember { Injekt.get<DictionaryPreferences>() }
+    val fontFamily by prefs.fontFamily().collectAsState()
+    val customFont = remember(context, fontFamily) {
+        FontManager.getFontFile(context, fontFamily)
+            ?.takeIf { runCatching { Typeface.createFromFile(it) }.isSuccess }
+    }
+    val fontFiles = customFont?.let { listOf(it.absolutePath to 0) } ?: emptyList()
+    val isSystemSerif = fontFamily == "System Serif"
+    val defaultFontFamily = if (isSystemSerif) "serif" else "sans-serif"
+    val customFamily = remember(customFont, isSystemSerif) {
+        customFont?.let { runCatching { FontFamily(Font(it)) }.getOrNull() }
+            ?: if (isSystemSerif) FontFamily.Serif else null
+    }
+    val language = nativeLanguageTag(profile.languageCode)
+    return remember(context, environment, appearance, density, direction, resolver, width, fontSize, customCss, profile, groupTerms, cardOptions, fontFamily, customFont, customFamily, defaultFontFamily, compactGlossary, compactTags) {
         DictionaryPlanBuilder(context, appearance,
-            NativeGlossaryLayoutContext(dictionaryBaseStyle(appearance.onBg, fontSize, null), density, direction,
-                resolver, appearance.secondary, appearance.border, width), customCss, profile, groupTerms, cardOptions) { name ->
+            NativeGlossaryLayoutContext(dictionaryBaseStyle(appearance.onBg, fontSize, customFamily), density, direction,
+                resolver, appearance.secondary, appearance.border, width, fontFiles, language, customFamily,
+                compactGlossary, compactTags, defaultFontFamily, eInk = eInkMode), customCss, profile, groupTerms, cardOptions) { name ->
             if (environment == null) getDictionaryTitle(context, name) else environment.dictionaryTitles[name] ?: name
         }
     }
@@ -154,13 +177,21 @@ internal class DictionaryPlanBuilder(
         if (layout.viewportWidth != other.layout.viewportWidth) add("width:${layout.viewportWidth}->${other.layout.viewportWidth}")
         if (layout.secondary != other.layout.secondary) add("secondaryColor")
         if (layout.border != other.layout.border) add("borderColor")
+        if (layout.fontFiles != other.layout.fontFiles) add("fontFiles")
+        if (layout.language != other.layout.language) add("language")
+        if (layout.defaultFontFamily != other.layout.defaultFontFamily) add("defaultFontFamily")
+        if (layout.compactGlossary != other.layout.compactGlossary) add("compactGlossary")
+        if (layout.compactTags != other.layout.compactTags) add("compactTags")
     }
 
     fun compatible(other: DictionaryPlanBuilder): Boolean = context === other.context &&
         appearance.variables == other.appearance.variables && customCss == other.customCss && profile == other.profile && groupTerms == other.groupTerms && cardOptions == other.cardOptions &&
         layout.style == other.layout.style && layout.density == other.layout.density && layout.direction == other.layout.direction &&
         layout.resolver === other.layout.resolver && layout.viewportWidth == other.layout.viewportWidth &&
-        layout.secondary == other.layout.secondary && layout.border == other.layout.border
+        layout.secondary == other.layout.secondary && layout.border == other.layout.border &&
+        layout.fontFiles == other.layout.fontFiles && layout.language == other.layout.language &&
+        layout.defaultFontFamily == other.layout.defaultFontFamily &&
+        layout.compactGlossary == other.layout.compactGlossary && layout.compactTags == other.layout.compactTags
 
     fun start(scope: CoroutineScope, results: List<LookupResult>, styles: List<DictionaryStyle>, id: Long,
         cards: DictionaryCardPreparation?, entryJsons: List<String>?,
@@ -183,14 +214,15 @@ internal class DictionaryPlanBuilder(
         cards: DictionaryCardPreparation?, entryJsons: List<String>?, planId: Long = NativeRenderDiagnostics.nextPlanId(),
         onPartial: (RenderPlan) -> Unit = {},
         firstFrame: java.util.concurrent.CountDownLatch = java.util.concurrent.CountDownLatch(0)): RenderPlan {
-        NativeRenderDiagnostics.mark(id, planId, "plan.config", "schema=native-cpp-draw-v1 widthPolicy=assigned tablePolicy=allocated-grid rubyLookup=base-only workerLimit=$glossaryWorkerCount popupWidth=${layout.viewportWidth} fontSize=${layout.style.fontSize.value} density=${layout.density.density} fontScale=${layout.density.fontScale} direction=${layout.direction} results=${results.size}")
+        NativeRenderDiagnostics.mark(id, planId, "plan.config", "schema=native-cpp-draw-v1 widthPolicy=assigned tablePolicy=allocated-grid rubyLookup=base-only workerLimit=$glossaryWorkerCount popupWidth=${layout.viewportWidth} fontSize=${layout.style.fontSize.value} density=${layout.density.density} fontScale=${layout.density.fontScale} direction=${layout.direction} compact=${layout.compactGlossary} compactTags=${layout.compactTags} results=${results.size}")
         val plan = NativeRenderDiagnostics.elapsed(id, planId, "plan.prepare") {
             val (cssMap, planCards) = NativeRenderDiagnostics.elapsed(id, planId, "plan.inputs.await") {
                 coroutineScope {
                     val css = async { NativeRenderDiagnostics.section(id, planId, "plan.css") { buildParsedCssMap(styles, customCss, context, appearance.variables) } }
                     val parsed = if (cards != null) NativeRenderDiagnostics.elapsed(id, planId, "plan.cards.await") { cards.await() }
                     else NativeRenderDiagnostics.elapsed(id, planId, "plan.cards_parse") {
-                        val priority = profile.dictionaryOrder.map(resolveTitle).withIndex().associate { it.value to it.index }
+                        val priority = profile.dictionaryOrder.map { getDictionarySourceTitle(context, it) }
+                            .withIndex().associate { it.value to it.index }
                         buildCards(results, groupTerms, resolveTitle, priority, id)
                     }
                     css.await() to parsed
@@ -205,10 +237,29 @@ internal class DictionaryPlanBuilder(
             val workByCard = ArrayList<ArrayList<GlossaryLayoutWork>>(planCards.size)
             val seen = IdentityHashMap<List<StructuredNode>, Boolean>()
             var glossCount = 0
+            val cardCss = cssMap[""] ?: ParsedCss.EMPTY
+            val chromeStyle = if (customCss.isBlank()) {
+                NativeChromeStyle.defaults(
+                    appearance.onBg, appearance.bg, appearance.border,
+                    appearance.accent, appearance.colorScheme.onPrimary,
+                )
+            } else {
+                NativeChromeStyle.resolve(
+                    css = cardCss.nativeSourceCss,
+                    fontSize = layout.style.fontSize.value * layout.density.fontScale,
+                    dark = appearance.isDark,
+                    eInk = appearance.eInk,
+                    compactGlossary = layout.compactGlossary,
+                    defaultFg = appearance.onBg,
+                    defaultBg = appearance.bg,
+                    defaultBorder = appearance.border,
+                    defaultAccent = appearance.accent,
+                    defaultOnAccent = appearance.colorScheme.onPrimary,
+                )
+            }
             NativeRenderDiagnostics.elapsed(id, planId, "plan.work.build") {
-                val cardTheme = NativeCardTheme(appearance)
                 for (card in planCards) {
-                    val built = buildCard(card, cssMap, layout, profile, cardTheme, cardOptions)
+                    val built = buildCard(card, cssMap, layout, profile, cardCss, chromeStyle, cardOptions, resolveTitle)
                     presentation.add(built.shown)
                     cardPieces.add(built.pieces)
                     val items = ArrayList<GlossaryLayoutWork>()
@@ -218,7 +269,7 @@ internal class DictionaryPlanBuilder(
                         if (piece.group >= 0 && piece.expanded != null && piece.expanded != built.groups[piece.group].initiallyExpanded) continue
                         if (seen.put(piece.nodes, true) != null) continue
                         items.add(GlossaryLayoutWork(piece.nodes, piece.dictionary, nativeCoreSourceSize(piece.nodes),
-                            piece.css, piece.width, glossCount++))
+                            piece.css, piece.width, glossCount++, piece.definitionIndex))
                     }
                     workByCard.add(items)
                 }
@@ -226,7 +277,7 @@ internal class DictionaryPlanBuilder(
             fun nativeCardsFor(range: IntRange): List<NativeTermCard> = range.map { i ->
                 val own = IdentityHashMap<List<StructuredNode>, NativeGlossaryDocument>()
                 cardPieces[i].forEach { piece -> documents[piece.nodes]?.let { own[piece.nodes] = it } }
-                NativeTermCard(planCards[i], cardPieces[i], presentation[i], layout, own, id, appearance, i)
+                NativeTermCard(planCards[i], cardPieces[i], presentation[i], layout, own, id, appearance, i, chromeStyle)
             }
             fun planFor(count: Int, cards: List<NativeTermCard>): RenderPlan {
                 /* A published plan must own an immutable snapshot: the worker keeps filling
@@ -235,49 +286,80 @@ internal class DictionaryPlanBuilder(
                 snapshot.putAll(documents)
                 return RenderPlan(entryJsons?.mapNotNull { parseKanjiEntryJson(it) } ?: emptyList(), cssMap,
                     planCards.take(count), snapshot, presentation.take(count), layout,
-                    nativeCards = cards, profilingPlanId = planId)
+                    nativeCards = cards, profilingPlanId = planId, chromeStyle = chromeStyle)
+            }
+            suspend fun prepareWorkParallel(work: List<GlossaryLayoutWork>): List<IdentityHashMap<List<StructuredNode>, NativeGlossaryDocument>> {
+                if (work.isEmpty()) return emptyList()
+                if (work.size == 1 || glossaryWorkerCount <= 1) {
+                    val iterator = work.iterator()
+                    return listOf(prepareGlossaryBatch(id, { if (iterator.hasNext()) iterator.next() else null }, layout, planId))
+                }
+                return coroutineScope {
+                    val count = minOf(glossaryWorkerCount, work.size).coerceAtLeast(1)
+                    // Balance text, not DOM size. A markup-heavy gloss has a large sourceWeight
+                    // with almost no text (124 utf16), while a bucket of small glosses costs far
+                    // more; text plus a per-document constant tracks the measured cost.
+                    val buckets = List(count) { ArrayList<GlossaryLayoutWork>(work.size / count + 1) }
+                    val weights = LongArray(count)
+                    for (item in work.sortedByDescending { it.sourceLength }) {
+                        val worker = weights.indices.minBy { weights[it] }
+                        buckets[worker].add(item)
+                        weights[worker] += nativeCoreTextSize(item.nodes) + 1024
+                    }
+                    buckets.mapIndexed { worker, bucket ->
+                        val queued = NativeRenderDiagnostics.now()
+                        async(glossaryPreparationDispatcher) {
+                            NativeRenderDiagnostics.queueStarted(id, planId, worker, queued)
+                            val iterator = bucket.iterator()
+                            prepareGlossaryBatch(id, { if (iterator.hasNext()) iterator.next() else null }, layout, planId, worker)
+                        }
+                    }.awaitAll()
+                }
             }
             val firstWork = workByCard.firstOrNull().orEmpty()
             if (planCards.isNotEmpty() && firstWork.isNotEmpty()) {
-                val firstIndex = java.util.concurrent.atomic.AtomicInteger()
-                val firstDocuments = NativeRenderDiagnostics.elapsed(id, planId, "plan.first.batch") {
-                    prepareGlossaryBatch(id, { firstWork.getOrNull(firstIndex.getAndIncrement()) }, layout, planId)
+                val firstBatches = NativeRenderDiagnostics.elapsed(id, planId, "plan.first.batch") {
+                    prepareWorkParallel(firstWork)
                 }
-                documents.putAll(firstDocuments)
-                NativeRenderDiagnostics.mark(id, planId, "plan.first.ready", "documents=${firstDocuments.size}")
-                onPartial(planFor(1, nativeCardsFor(0..0)))
+                for (batch in firstBatches) documents.putAll(batch)
+                // Pre-rasterize Card 0's top visible viewport band on workers so UI-thread onDraw
+                // is a pure bitmap blit instead of synchronous software rasterization.
+                val preRasterBudget = (layout.viewportWidth * 1.6f).toInt().coerceIn(800, 1800)
+                val firstVisibleDocs = ArrayList<Pair<NativeGlossaryDocument, Int>>()
+                var budgetLeft = preRasterBudget
+                for (item in firstWork) {
+                    if (budgetLeft <= 0) break
+                    val doc = documents[item.nodes] ?: continue
+                    val slice = minOf(doc.height, budgetLeft)
+                    if (slice > 0) {
+                        firstVisibleDocs.add(doc to slice)
+                        budgetLeft -= slice
+                    }
+                }
+                if (firstVisibleDocs.isNotEmpty()) {
+                    NativeRenderDiagnostics.elapsed(id, planId, "plan.first.preraster") {
+                        coroutineScope {
+                            firstVisibleDocs.map { (doc, slice) ->
+                                async(glossaryPreparationDispatcher) { doc.preRasterize(slice) }
+                            }.awaitAll()
+                        }
+                    }
+                }
+                NativeRenderDiagnostics.mark(id, planId, "plan.first.ready", "documents=${documents.size}")
+                val partialPlan = planFor(1, nativeCardsFor(0..0))
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    onPartial(partialPlan)
+                }
                 /* Let the first card reach the screen before saturating the workers again: the
                    remaining batches otherwise compete with the render thread and stretch the
                    frame that shows that card. */
                 if (workByCard.drop(1).sumOf { it.size } >= 8 && firstFrame.count > 0)
                     firstFrame.await(150, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
-            val remaining = workByCard.drop(1).flatten().sortedByDescending { it.sourceLength }
-            val next = java.util.concurrent.atomic.AtomicInteger()
-            val nextWork = { remaining.getOrNull(next.getAndIncrement()) }
+            val remaining = workByCard.drop(1).flatten()
             val batches = if (remaining.isEmpty()) emptyList() else
                 NativeRenderDiagnostics.elapsed(id, planId, "plan.batches.await") {
-                    if (remaining.size > 1) coroutineScope {
-                        val count = minOf(glossaryWorkerCount, remaining.size).coerceAtLeast(1)
-                        // Balance text, not DOM size. A markup-heavy gloss has a large sourceWeight
-                        // with almost no text (124 utf16), while a bucket of small glosses costs far
-                        // more; text plus a per-document constant tracks the measured cost.
-                        val buckets = List(count) { ArrayList<GlossaryLayoutWork>(remaining.size / count + 1) }
-                        val weights = LongArray(count)
-                        for (item in remaining) {
-                            val worker = weights.indices.minBy { weights[it] }
-                            buckets[worker].add(item)
-                            weights[worker] += nativeCoreTextSize(item.nodes) + 1024
-                        }
-                        buckets.mapIndexed { worker, bucket ->
-                            val queued = NativeRenderDiagnostics.now()
-                            async(glossaryPreparationDispatcher) {
-                                NativeRenderDiagnostics.queueStarted(id, planId, worker, queued)
-                                val iterator = bucket.iterator()
-                                prepareGlossaryBatch(id, { if (iterator.hasNext()) iterator.next() else null }, layout, planId, worker)
-                            }
-                        }.awaitAll()
-                    } else listOf(prepareGlossaryBatch(id, nextWork, layout, planId))
+                    prepareWorkParallel(remaining)
                 }
             NativeRenderDiagnostics.section(id, planId, "plan.documents.merge") {
                 for (batch in batches) documents.putAll(batch)
@@ -305,17 +387,28 @@ private class BuiltCard(
 /** One card's presentation and native pieces; independent of every other card. */
 private fun buildCard(card: TermCard, cssMap: Map<String, ParsedCss>,
     layout: NativeGlossaryLayoutContext, profile: AnkiProfile,
-    cardTheme: NativeCardTheme, cardOptions: NativeCardOptions): BuiltCard {
-    val customOpen = customOpenDictionaryNames(card, profile)
+    cardCss: ParsedCss, chromeStyle: NativeChromeStyle, cardOptions: NativeCardOptions,
+    resolveTitle: (String) -> String): BuiltCard {
+    val customOpen = customOpenDictionaryNames(card, profile, resolveTitle)
     val groups = ArrayList<GlossaryPresentation>(card.dictGroups.size)
     for ((groupIndex, group) in card.dictGroups.withIndex()) {
         val expanded = dictionaryInitiallyExpanded(group, groupIndex, profile.dictionaryCollapseMode, customOpen)
         val css = cssMap[group.dictName] ?: cssMap[group.dictName.lowercase()] ?: cssMap[""] ?: ParsedCss.EMPTY
         val width = layout.glossaryWidth(group.glosses.size != 1)
-        groups.add(GlossaryPresentation(css, width, expanded, group.glosses.map { gloss ->
-            gloss.definitionTags.split(definitionTagWhitespace).filter { it.isNotBlank() }.take(8)
-        }))
+        val seenTags = if (layout.compactTags) HashSet<String>() else null
+        val definitionTags = group.glosses.map { gloss ->
+            val tags = gloss.definitionTags.split(definitionTagWhitespace).filter { it.isNotBlank() }
+            if (seenTags == null) {
+                tags.take(8)
+            } else {
+                // Keep the first occurrence of a repeated tag within this dictionary group.
+                val shown = tags.distinct().filter { it !in seenTags }.take(8)
+                seenTags.addAll(shown)
+                shown
+            }
+        }
+        groups.add(GlossaryPresentation(css, width, expanded, definitionTags))
     }
     val shown = TermCardPresentation(customOpen, groups)
-    return BuiltCard(shown, groups, nativeCardPieces(card, shown, layout, cardTheme, cardOptions))
+    return BuiltCard(shown, groups, nativeCardPieces(card, shown, layout, cardCss, chromeStyle, cardOptions, resolveTitle))
 }

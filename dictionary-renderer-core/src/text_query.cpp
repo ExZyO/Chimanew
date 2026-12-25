@@ -234,21 +234,42 @@ bool is_scan_boundary(uint16_t c) {
     }
 }
 
-bool is_lookup_cjk(uint16_t c) {
-    const unsigned v = c;
-    return (v >= 0x3040 && v <= 0x30FF) || (v >= 0x3000 && v <= 0x9FFF) ||
-           (v >= 0xF900 && v <= 0xFAFF) || (v >= 0xFF00 && v <= 0xFFEF) ||
-           (v >= 0x1100 && v <= 0x11FF) || (v >= 0x3130 && v <= 0x318F) ||
-           (v >= 0x3400 && v <= 0x4DBF) || (v >= 0xAC00 && v <= 0xD7AF);
+// Android offsets and the 24-unit search bound are UTF-16. Always move
+// across complete scalar values, including when a tap lands on a low half.
+bool high_half(uint16_t c) { return c >= 0xD800 && c <= 0xDBFF; }
+bool low_half(uint16_t c) { return c >= 0xDC00 && c <= 0xDFFF; }
+
+size_t previous_scalar(const uint16_t *text, size_t at) {
+    if (at >= 2 && low_half(text[at - 1]) && high_half(text[at - 2]))
+        return at - 2;
+    return at - 1;
 }
 
-bool is_lookup_word(uint16_t c) {
+uint32_t scalar_at(const uint16_t *text, size_t length, size_t at) {
+    if (high_half(text[at]) && at + 1 < length && low_half(text[at + 1]))
+        return 0x10000u + ((text[at] - 0xD800u) << 10) + text[at + 1] - 0xDC00u;
+    return text[at];
+}
+
+bool is_lookup_cjk(uint32_t c) {
+    const unsigned v = c;
+    return (v >= 0x20000 && v <= 0x2FA1F) || (v >= 0x30000 && v <= 0x323AF) ||
+           (v >= 0x3040 && v <= 0x30FF) || (v >= 0x3000 && v <= 0x9FFF) ||
+           (v >= 0xF900 && v <= 0xFAFF) || (v >= 0xFF00 && v <= 0xFFEF) ||
+           (v >= 0x1100 && v <= 0x11FF) || (v >= 0x3130 && v <= 0x318F) ||
+           (v >= 0x3400 && v <= 0x4DBF) || (v >= 0xAC00 && v <= 0xD7AF) ||
+           (v >= 0xA960 && v <= 0xA97F) || (v >= 0xD7B0 && v <= 0xD7FF);
+}
+
+bool is_lookup_word(uint32_t c) {
     const unsigned v = c;
     if (is_lookup_cjk(c))
         return true;
     if ((v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') || (v >= '0' && v <= '9') || v == '_')
         return true;
-    return (v >= 0x00C0 && v <= 0x024F) || (v >= 0x0600 && v <= 0x06FF);
+    return (v >= 0x00C0 && v <= 0x024F) || (v >= 0x0300 && v <= 0x036F) ||
+           (v >= 0x0400 && v <= 0x052F) || (v >= 0x1AB0 && v <= 0x1AFF) ||
+           (v >= 0x1DC0 && v <= 0x1DFF) || (v >= 0x0600 && v <= 0x06FF);
 }
 
 } // namespace
@@ -264,22 +285,30 @@ int dc_lookup_word_at(const uint16_t *text, size_t length, int32_t offset, const
     size_t at = offset < 0 ? 0 : static_cast<size_t>(offset);
     if (at >= length)
         at = length - 1;
-    const uint16_t start = text[at];
-    if (is_scan_boundary(start) || !is_lookup_word(start))
+    if (at && low_half(text[at]) && high_half(text[at - 1]))
+        --at;
+    const uint32_t start = scalar_at(text, length, at);
+    if (is_scan_boundary(text[at]) || !is_lookup_word(start))
         return 0;
     size_t begin = at, end = at;
-    if (is_lookup_cjk(start)) {
-        const size_t limit = std::min(length, at + 24);
-        end = at;
-        while (end < limit && !is_scan_boundary(text[end]))
-            ++end;
-    } else {
-        begin = at;
-        while (begin > 0 && !is_scan_boundary(text[begin - 1]) && is_lookup_word(text[begin - 1]))
-            --begin;
-        end = at + 1;
-        while (end < length && !is_scan_boundary(text[end]) && is_lookup_word(text[end]))
-            ++end;
+    const bool cjk = is_lookup_cjk(start);
+    if (!cjk) {
+        while (begin > 0) {
+            const size_t prev = previous_scalar(text, begin);
+            if (is_scan_boundary(text[prev]) || !is_lookup_word(scalar_at(text, length, prev)))
+                break;
+            begin = prev;
+        }
+    }
+    const size_t limit = cjk ? at + std::min<size_t>(24, length - at) : length;
+    while (end < limit && !is_scan_boundary(text[end])) {
+        const uint32_t cp = scalar_at(text, length, end);
+        if ((cp >= 0xD800 && cp <= 0xDFFF) || (!cjk && !is_lookup_word(cp)))
+            break;
+        const size_t width = cp > 0xFFFF ? 2 : 1;
+        if (width > limit - end)
+            break;
+        end += width;
     }
     if (end <= begin)
         return 0;
@@ -300,40 +329,24 @@ int dc_split_headword(const uint16_t *expression, size_t expression_length, cons
         std::vector<dc_headword_unit> out;
         const auto runs = distribute_furigana(expression, expression_length, reading, reading_length);
         for (const auto &run : runs) {
-            size_t kanji_count = 0;
-            for (size_t i = 0; i < run.text_length; ++i)
-                if (is_kanji(expression[run.text + i]))
-                    ++kanji_count;
-            if (kanji_count == 0) {
-                const bool annotated = run.reading_length > 0 &&
-                                       !is_blank(reading + run.reading, run.reading_length);
-                out.push_back({annotated ? 2u : 0u, run.text, run.text_length,
-                               annotated ? run.reading : 0, annotated ? run.reading_length : 0});
+            const bool annotated = run.reading_length > 0 &&
+                                   !is_blank(reading + run.reading, run.reading_length);
+            if (!annotated) {
+                out.push_back({0u, run.text, run.text_length, 0, 0});
                 continue;
             }
-            size_t seen = 0;
-            size_t buffer_start = 0;
-            bool buffering = false;
+            bool has_kanji = false;
             for (size_t i = 0; i < run.text_length; ++i) {
-                const uint16_t c = expression[run.text + i];
-                if (!is_kanji(c)) {
-                    if (!buffering) {
-                        buffer_start = run.text + i;
-                        buffering = true;
-                    }
-                    continue;
+                if (is_kanji(expression[run.text + i])) {
+                    has_kanji = true;
+                    break;
                 }
-                if (buffering) {
-                    out.push_back({0u, buffer_start, (run.text + i) - buffer_start, 0, 0});
-                    buffering = false;
-                }
-                const size_t begin = (seen * run.reading_length) / kanji_count;
-                const size_t end = ((seen + 1) * run.reading_length) / kanji_count;
-                out.push_back({1u, run.text + i, 1, run.reading + begin, end - begin});
-                ++seen;
             }
-            if (buffering)
-                out.push_back({0u, buffer_start, (run.text + run.text_length) - buffer_start, 0, 0});
+            /* One ruby per furigana run, matching the WebView. Splitting the run's
+             * reading evenly across its kanji produced wrong annotations such as
+             * 今[き]日[ょう] for 今日[きょう]. */
+            out.push_back({has_kanji ? 1u : 2u, run.text, run.text_length,
+                           run.reading, run.reading_length});
         }
         if (out.empty())
             return 0;
@@ -454,26 +467,39 @@ int build_headword_tape(const uint16_t *expression, size_t expression_length, co
         return 1;
     std::string class_text;
     append_utf8(class_text, classes, classes_length);
+    if (class_text.empty()) class_text = "headword-term";
     tape.emit(0, tape.string("div"));
     tape.emit(1, tape.string("class"));
-    tape.emit(5, tape.string(class_text));
+    tape.emit(5, tape.string("entry-body-section entry-headword-row"));
+    tape.emit(0, tape.string("span"));
+    tape.emit(1, tape.string("class"));
+    tape.emit(5, tape.string("headword"));
     for (size_t i = 0; i < count; ++i) {
         const auto &unit = units[i];
         std::string text;
         append_utf8(text, expression + unit.text_offset, unit.text_length);
         if (unit.kind == 0 || unit.reading_length == 0) {
+            tape.emit(0, tape.string("span"));
+            tape.emit(1, tape.string("class"));
+            tape.emit(5, tape.string(class_text));
             tape.emit(3, tape.string(text));
+            tape.emit(4);
             continue;
         }
         std::string annotation;
         append_utf8(annotation, reading + unit.reading_offset, unit.reading_length);
         tape.emit(0, tape.string("ruby"));
+        tape.emit(1, tape.string("class"));
+        tape.emit(5, tape.string("headword-text-container " + class_text));
         tape.emit(3, tape.string(text));
         tape.emit(0, tape.string("rt"));
+        tape.emit(1, tape.string("class"));
+        tape.emit(5, tape.string("headword-furigana"));
         tape.emit(3, tape.string(annotation));
         tape.emit(4);
         tape.emit(4);
     }
+    tape.emit(4);
     tape.emit(4);
     dc_headword_units_destroy(units);
     return 0;

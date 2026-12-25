@@ -102,9 +102,14 @@ data class NovelDetailState(
     val sortDescending: Boolean = true,
     val unreadOnly: Boolean = false,
     val bookmarkedOnly: Boolean = false,
+    val downloadedOnly: Boolean = false,
 ) {
-    val visibleChapters: List<NovelChapterItem>
-        get() = chapters.filter { (!unreadOnly || !it.isRead) && (!bookmarkedOnly || it.isBookmarked) }
+    fun visibleChapters(isDownloaded: (Long) -> Boolean): List<NovelChapterItem> =
+        chapters.filter {
+            (!downloadedOnly || isDownloaded(it.id)) &&
+                (!unreadOnly || !it.isRead) &&
+                (!bookmarkedOnly || it.isBookmarked)
+        }
 }
 
 class NovelDetailScreenModel(
@@ -768,8 +773,9 @@ class NovelDetailScreenModel(
         }
     }
 
-    fun setChapterFilter(unreadOnly: Boolean, bookmarkedOnly: Boolean) {
+    fun setChapterFilter(downloadedOnly: Boolean, unreadOnly: Boolean, bookmarkedOnly: Boolean) {
         mutableState.value = mutableState.value.copy(
+            downloadedOnly = downloadedOnly,
             unreadOnly = unreadOnly,
             bookmarkedOnly = bookmarkedOnly,
         )
@@ -777,6 +783,30 @@ class NovelDetailScreenModel(
         screenModelScope.launch {
             setNovelChapterFlags.awaitSetUnreadFilter(dbNovel.id, unreadOnly)
             setNovelChapterFlags.awaitSetBookmarkFilter(dbNovel.id, bookmarkedOnly)
+            refreshDbNovel(dbNovel.id)
+        }
+    }
+
+    fun resetChapterSettings() {
+        val current = mutableState.value
+        val sorted = sortItems(current.chapters, NovelSort.SORT_SOURCE, sortDescending = true)
+        mutableState.value = current.copy(
+            sortMode = NovelSort.SORT_SOURCE,
+            sortDescending = true,
+            downloadedOnly = false,
+            unreadOnly = false,
+            bookmarkedOnly = false,
+            chapters = sorted,
+        )
+        val dbNovel = cachedDbNovel ?: return
+        screenModelScope.launch {
+            setNovelChapterFlags.awaitSetAllFlags(
+                novelId = dbNovel.id,
+                unreadOnly = false,
+                bookmarkedOnly = false,
+                sortingMode = NovelSort.SORT_SOURCE,
+                sortingDescending = true,
+            )
             refreshDbNovel(dbNovel.id)
         }
     }
@@ -801,12 +831,60 @@ class NovelDetailScreenModel(
         val dbNovel = cachedDbNovel ?: return
         val selected = mutableState.value.selectedChapters
         screenModelScope.launch {
-            mutableState.value.chapters
+            val targets = mutableState.value.chapters
                 .filter { it.id in selected }
                 .mapNotNull { it.novelChapter }
-                .forEach { dbCh ->
-                    downloadManager.deleteChapter(dbNovel, dbCh, source)
+            if (source.id == Novel.LOCAL_SOURCE_ID || dbNovel.isLocal) {
+                withContext(Dispatchers.IO) {
+                    targets.forEach { dbCh ->
+                        if (chimahon.novel.source.NovelLocalSource.isVolumeChapterUrl(dbCh.url)) {
+                            val (stableId, volumeFileName) = chimahon.novel.source.NovelLocalSource.splitChapterUrl(dbCh.url)
+                            LocalNovelFiles.deleteVolumeFile(app, stableId, volumeFileName)
+                        }
+                        novelChapterRepository.deleteChapterById(dbCh.id)
+                    }
+                    // Re-register so remaining volumes re-index and fallback cover
+                    // re-derives from the new first volume (bumping coverLastModified).
+                    val folder = dbNovel.localFolder
+                    if (!folder.isNullOrBlank()) {
+                        RegisterLocalNovelHome().register(folder)
+                        val refreshed = runCatching { novelRepository.getNovelById(dbNovel.id) }.getOrNull()
+                        if (refreshed != null) {
+                            cachedDbNovel = refreshed
+                            val refreshedChapters = novelChapterRepository.getChaptersByNovelId(refreshed.id)
+                                .sortedBy { it.chapterNumber }
+                            val items = refreshedChapters.mapIndexed { idx, ch ->
+                                NovelChapterItem(
+                                    index = idx,
+                                    snChapter = SNChapter(
+                                        url = ch.url,
+                                        name = ch.name,
+                                        date_upload = ch.dateUpload,
+                                        chapter_number = ch.chapterNumber,
+                                        scanlator = ch.scanlator,
+                                    ),
+                                    novelChapter = ch,
+                                )
+                            }
+                            mutableState.update { s ->
+                                s.copy(
+                                    novel = refreshed.toSNNovel(),
+                                    dbNovel = refreshed,
+                                    chapters = items,
+                                    selectedChapters = emptySet(),
+                                    selectionMode = false,
+                                )
+                            }
+                            return@withContext
+                        }
+                    }
                 }
+                clearSelection()
+                return@launch
+            }
+            targets.forEach { dbCh ->
+                downloadManager.deleteChapter(dbNovel, dbCh, source)
+            }
             clearSelection()
         }
     }
@@ -823,7 +901,7 @@ class NovelDetailScreenModel(
         if (chapterId in current) {
             current.remove(chapterId)
         } else {
-            val visible = mutableState.value.visibleChapters
+            val visible = mutableState.value.visibleChapters(downloadManager::isDownloaded)
             val index = visible.indexOfFirst { it.id == chapterId }
             val selected = visible.indices.filter { visible[it].id in current }
             if (fromLongPress && index >= 0 && selected.isNotEmpty()) {
@@ -851,14 +929,15 @@ class NovelDetailScreenModel(
     }
 
     fun selectAll() {
+        val visible = mutableState.value.visibleChapters(downloadManager::isDownloaded)
         mutableState.value = mutableState.value.copy(
-            selectedChapters = mutableState.value.visibleChapters.map { it.id }.toSet(),
-            selectionMode = mutableState.value.visibleChapters.isNotEmpty(),
+            selectedChapters = visible.map { it.id }.toSet(),
+            selectionMode = visible.isNotEmpty(),
         )
     }
 
     fun invertSelection() {
-        val all = mutableState.value.visibleChapters.map { it.id }.toSet()
+        val all = mutableState.value.visibleChapters(downloadManager::isDownloaded).map { it.id }.toSet()
         val current = mutableState.value.selectedChapters
         val inverted = all - current
         mutableState.value = mutableState.value.copy(

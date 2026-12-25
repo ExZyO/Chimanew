@@ -11,6 +11,7 @@ import com.google.api.client.googleapis.auth.oauth2.GoogleClientSecrets
 import com.google.api.client.googleapis.auth.oauth2.GoogleCredential
 import com.google.api.client.googleapis.auth.oauth2.GoogleTokenResponse
 import com.google.api.client.http.ByteArrayContent
+import com.google.api.client.http.GenericUrl
 import com.google.api.client.http.InputStreamContent
 import com.google.api.client.http.javanet.NetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
@@ -69,35 +70,37 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         beforeSync()
 
         try {
-            val remoteSData = pullSyncData()
+            return withIOContext {
+                val remoteSData = pullSyncData()
 
-            if (remoteSData != null) {
-                // Get local unique device ID
-                val localDeviceId = syncPreferences.uniqueDeviceID()
-                val lastSyncDeviceId = remoteSData.deviceId
+                if (remoteSData != null) {
+                    // Get local unique device ID
+                    val localDeviceId = syncPreferences.uniqueDeviceID()
+                    val lastSyncDeviceId = remoteSData.deviceId
 
-                // Log the device IDs
-                logcat(LogPriority.DEBUG, "SyncService") {
-                    "Local device ID: $localDeviceId, Last sync device ID: $lastSyncDeviceId"
-                }
+                    // Log the device IDs
+                    logcat(LogPriority.DEBUG, "SyncService") {
+                        "Local device ID: $localDeviceId, Last sync device ID: $lastSyncDeviceId"
+                    }
 
-                // check if the last sync was done by the same device if so overwrite the remote data with the local data
-                return if (lastSyncDeviceId == localDeviceId) {
+                    // check if the last sync was done by the same device if so overwrite the remote data with the local data
+                    if (lastSyncDeviceId == localDeviceId) {
+                        pushSyncData(syncData)
+                        syncData.backup
+                    } else {
+                        // Merge the local and remote sync data
+                        val mergedSyncData = mergeSyncData(syncData, remoteSData)
+                        pushSyncData(mergedSyncData)
+                        mergedSyncData.backup
+                    }
+                } else {
                     pushSyncData(syncData)
                     syncData.backup
-                } else {
-                    // Merge the local and remote sync data
-                    val mergedSyncData = mergeSyncData(syncData, remoteSData)
-                    pushSyncData(mergedSyncData)
-                    mergedSyncData.backup
                 }
             }
-
-            pushSyncData(syncData)
-            return syncData.backup
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, "SyncService") { "Error syncing: ${e.message}" }
-            return null
+            logcat(LogPriority.ERROR, "SyncService", throwable = e) { "Error syncing with Google Drive: ${e.message}" }
+            throw e
         }
     }
 
@@ -244,8 +247,10 @@ class GoogleDriveConfigurationException(message: String, cause: Throwable? = nul
 class GoogleDriveService(private val context: Context) {
     var driveService: Drive? = null
     companion object {
-        const val REDIRECT_URI = "eu.kanade.google.oauth:/oauth2redirect"
+        const val REDIRECT_URI = "app.chimanew.google.oauth:/oauth2redirect"
         private const val CLIENT_SECRETS_FILE = "client_secrets.json"
+        private const val TOKEN_SERVER_URL = "https://oauth2.googleapis.com/token"
+        private const val FALLBACK_TOKEN_SERVER_URL = "https://www.googleapis.com/oauth2/v4/token"
     }
     private val syncPreferences = Injekt.get<SyncPreferences>()
 
@@ -254,6 +259,14 @@ class GoogleDriveService(private val context: Context) {
     }
 
     private fun getRedirectUri(secrets: GoogleClientSecrets): String {
+        val registeredCustom = secrets.details?.redirectUris?.firstOrNull { uri ->
+            uri.isNotBlank() &&
+                !uri.startsWith("http://localhost", ignoreCase = true) &&
+                !uri.startsWith("urn:ietf:wg:oauth", ignoreCase = true)
+        }
+        if (!registeredCustom.isNullOrBlank()) {
+            return registeredCustom
+        }
         val clientId = secrets.details?.clientId ?: return REDIRECT_URI
         val prefix = clientId.substringBefore(".apps.googleusercontent.com")
         return if (prefix != clientId) {
@@ -334,16 +347,17 @@ class GoogleDriveService(private val context: Context) {
         val jsonFactory: GsonFactory = GsonFactory.getDefaultInstance()
         val secrets = loadClientSecrets(jsonFactory)
 
-        val credential = GoogleCredential.Builder()
-            .setJsonFactory(jsonFactory)
-            .setTransport(NetHttpTransport())
-            .setClientSecrets(secrets)
-            .build()
-
-        credential.refreshToken = refreshToken
-
         try {
-            credential.refreshToken()
+            val credential = withTokenServerFallback { tokenServerUrl ->
+                GoogleCredential.Builder()
+                    .setJsonFactory(jsonFactory)
+                    .setTransport(NetHttpTransport())
+                    .setClientSecrets(secrets)
+                    .apply { this.tokenServerUrl = GenericUrl(tokenServerUrl) }
+                    .build()
+                    .apply { this.refreshToken = refreshToken }
+                    .also { it.refreshToken() }
+            }
             val newAccessToken = credential.accessToken
             // Save the new access token
             syncPreferences.googleDriveAccessToken().set(newAccessToken)
@@ -428,14 +442,19 @@ class GoogleDriveService(private val context: Context) {
             val details = secrets.details
             val redirectUri = getRedirectUri(secrets)
 
-            val tokenResponse: GoogleTokenResponse = GoogleAuthorizationCodeTokenRequest(
-                NetHttpTransport(),
-                jsonFactory,
-                details.clientId,
-                details.clientSecret,
-                authorizationCode,
-                redirectUri,
-            ).setGrantType("authorization_code").execute()
+            val tokenResponse: GoogleTokenResponse = withTokenServerFallback { tokenServerUrl ->
+                GoogleAuthorizationCodeTokenRequest(
+                    NetHttpTransport(),
+                    jsonFactory,
+                    details.clientId,
+                    details.clientSecret,
+                    authorizationCode,
+                    redirectUri,
+                ).apply {
+                    grantType = "authorization_code"
+                    this.tokenServerUrl = GenericUrl(tokenServerUrl)
+                }.execute()
+            }
 
             // Save the access token and refresh token
             val accessToken = tokenResponse.accessToken
@@ -468,6 +487,16 @@ class GoogleDriveService(private val context: Context) {
         } catch (_: GoogleDriveConfigurationException) {
             false
         }
+    }
+
+    fun isSignedIn(): Boolean {
+        return syncPreferences.googleDriveRefreshToken().get().isNotBlank()
+    }
+
+    fun signOut() {
+        syncPreferences.googleDriveAccessToken().set("")
+        syncPreferences.googleDriveRefreshToken().set("")
+        driveService = null
     }
 
     private fun loadClientSecrets(jsonFactory: GsonFactory): GoogleClientSecrets {
@@ -504,5 +533,17 @@ class GoogleDriveService(private val context: Context) {
         }
 
         return secrets
+    }
+
+    private inline fun <T> withTokenServerFallback(block: (String) -> T): T {
+        return try {
+            block(TOKEN_SERVER_URL)
+        } catch (e: IOException) {
+            if (e is TokenResponseException) throw e
+            logcat(LogPriority.WARN, throwable = e) {
+                "Token request to $TOKEN_SERVER_URL failed, retrying with $FALLBACK_TOKEN_SERVER_URL"
+            }
+            block(FALLBACK_TOKEN_SERVER_URL)
+        }
     }
 }

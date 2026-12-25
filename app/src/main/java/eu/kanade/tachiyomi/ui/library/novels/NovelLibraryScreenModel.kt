@@ -1,48 +1,68 @@
 package eu.kanade.tachiyomi.ui.library.novels
 
 import android.app.Application
-import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import chimahon.novel.data.BookImporter
-import chimahon.novel.data.BookMetadata
 import chimahon.novel.data.BookStorage
 import chimahon.novel.data.NovelCategory
-import eu.kanade.presentation.library.components.LibraryToolbarTitle
-import eu.kanade.tachiyomi.util.system.toast
-import tachiyomi.domain.novel.model.Novel
-import tachiyomi.domain.novel.model.NovelCategory as DbNovelCategory
-import tachiyomi.domain.novel.model.NovelUpdate
-import tachiyomi.domain.novel.repository.NovelChapterRepository
-import tachiyomi.domain.novel.repository.NovelCategoryRepository
-import tachiyomi.domain.novel.repository.NovelHistoryRepository
-import tachiyomi.domain.novel.repository.NovelReadingStatsRepository
-import tachiyomi.domain.novel.repository.NovelRepository
+import chimahon.novel.download.NovelDownloadManager
 import chimahon.novel.interactor.MigrateNovelJsonData
 import chimahon.novel.interactor.RegisterLocalNovelHome
+import chimahon.novel.interactor.SetNovelCategories
+import chimahon.novel.interactor.UpdateNovel
+import chimahon.novel.manager.NovelSourceManager
 import chimahon.novel.source.LocalNovelFiles
-import tachiyomi.domain.library.model.LibraryGroup
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
-import kotlinx.collections.immutable.toImmutableMap
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.debounce
+import chimahon.novel.source.NovelLocalSource
+import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
+import eu.kanade.presentation.library.components.LibraryToolbarTitle
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import tachiyomi.domain.library.model.LibraryGroup
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tachiyomi.core.common.preference.CheckboxState
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.TriState
+import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.service.NovelLibraryPreferences
+import tachiyomi.domain.novel.model.Novel
+import tachiyomi.domain.novel.model.NovelUpdate
+import tachiyomi.domain.novel.repository.NovelCategoryRepository
+import tachiyomi.domain.novel.repository.NovelChapterRepository
+import tachiyomi.domain.novel.repository.NovelHistoryRepository
+import tachiyomi.domain.novel.repository.NovelReadingStatsRepository
+import tachiyomi.domain.novel.repository.NovelRepository
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.domain.novel.model.NovelCategory as DbNovelCategory
 
 class NovelLibraryScreenModel(
     private val app: Application = Injekt.get(),
@@ -54,40 +74,114 @@ class NovelLibraryScreenModel(
     private val migrateNovelJsonData: MigrateNovelJsonData = Injekt.get(),
 ) : StateScreenModel<NovelLibraryScreenModel.State>(State()) {
 
-    private val _searchQuery = MutableStateFlow<String?>(null)
+    private var syncJob: Job? = null
+    private var syncRequested = false
+    private val sortTrigger = MutableStateFlow(0L)
 
     init {
         screenModelScope.launch { migrateNovelJsonData.await() }
-        loadLibrary()
-        // Sort choice survives restarts (manga parity); unknown stored
-        // values fall back to the default.
+
         mutableState.update {
             it.copy(
+                activeCategoryIndex = libraryPreferences.lastUsedCategory().get(),
                 sortMode = runCatching { SortMode.valueOf(libraryPreferences.sortMode().get()) }
                     .getOrDefault(SortMode.DateAdded),
                 sortDescending = libraryPreferences.sortDescending().get(),
+                filters = currentFiltersFromPrefs(),
+                randomSeed = System.currentTimeMillis(),
             )
         }
 
-        screenModelScope.launch {
-            _searchQuery
-                .debounce(250)
-                .collect { query ->
-                    mutableState.update { it.copy(searchQuery = query) }
+        // Reactive pipeline mirroring Manga's LibraryScreenModel:
+        // combine(favorites + downloadCache, categories, searchQuery, filters, sort/prefs)
+        // -> build index off-main -> emit State.
+        @OptIn(FlowPreview::class)
+        screenModelScope.launchIO {
+            val favoritesFlow = getFavoritesFlow()
+            val categoriesFlow = novelCategoryRepository.subscribe()
+                .map { list -> list.map { it.toUiCategory() } }
+            val searchFlow = state.map { it.searchQuery }
+                .distinctUntilChanged()
+                .debounce(SEARCH_DEBOUNCE_MILLIS)
+            val filtersFlow = getFiltersFlow()
+            val prefsFlow = combine(
+                libraryPreferences.showHiddenCategories().changes(),
+                sortTrigger,
+                ::Pair,
+            )
+
+            combine(
+                combine(favoritesFlow, categoriesFlow, searchFlow, ::Triple),
+                filtersFlow,
+                prefsFlow,
+            ) { (items, categories, query), filters, (showHiddenCategories, _) ->
+                val defaultSortMode = runCatching { SortMode.valueOf(libraryPreferences.sortMode().get()) }
+                    .getOrDefault(SortMode.DateAdded)
+                val defaultSortDescending = libraryPreferences.sortDescending().get()
+                val categoryOverrides = loadCategorySortOverrides(categories)
+                val seed = mutableState.value.randomSeed
+
+                val index = withContext(Dispatchers.Default) {
+                    buildNovelLibraryIndex(
+                        NovelLibraryIndexInput(
+                            categories = categories,
+                            items = items,
+                            searchQuery = query,
+                            sortMode = defaultSortMode,
+                            sortDescending = defaultSortDescending,
+                            categorySortOverrides = categoryOverrides,
+                            filters = filters,
+                            randomSeed = seed,
+                            showHiddenCategories = showHiddenCategories,
+                        ),
+                    )
+                }
+                PipelineOutput(
+                    categories = categories.toImmutableList(),
+                    items = items.toImmutableList(),
+                    sortMode = defaultSortMode,
+                    sortDescending = defaultSortDescending,
+                    categorySortOverrides = categoryOverrides.toImmutableMap(),
+                    filters = filters,
+                    showHiddenCategories = showHiddenCategories,
+                    index = index,
+                )
+            }
+                .collectLatest { out ->
+                    mutableState.update { live ->
+                        val activeCategoryId = live.activeCategory?.id
+                        val activeCategoryIndex = out.index.displayedCategories
+                            .indexOfFirst { category -> category.id == activeCategoryId }
+                            .takeIf { it >= 0 }
+                            ?: live.activeCategoryIndex.coerceIn(
+                                0,
+                                (out.index.displayedCategories.size - 1).coerceAtLeast(0),
+                            )
+                        live.copy(
+                            isLoading = false,
+                            categories = out.categories,
+                            items = out.items,
+                            sortMode = out.sortMode,
+                            sortDescending = out.sortDescending,
+                            categorySortOverrides = out.categorySortOverrides,
+                            filters = out.filters,
+                            showHiddenCategories = out.showHiddenCategories,
+                            activeCategoryIndex = activeCategoryIndex,
+                            index = out.index,
+                        )
+                    }
                 }
         }
-
-        libraryPreferences.showHiddenCategories().changes()
-            .onEach { showHiddenCategories ->
-                mutableState.update { it.copy(showHiddenCategories = showHiddenCategories) }
-            }
-            .launchIn(screenModelScope)
 
         libraryPreferences.groupLibraryBy().changes()
             .onEach { groupType ->
                 mutableState.update { it.copy(groupType = groupType) }
             }
             .launchIn(screenModelScope)
+
+        // One-time lightweight background registration for any manually dropped
+        // folders in localnovel/ not yet in the DB.
+        syncLocalFolders()
     }
 
     fun setGrouping(grouping: Int) {
@@ -96,116 +190,151 @@ class NovelLibraryScreenModel(
 
     fun getGrouping() = libraryPreferences.groupLibraryBy()
 
-    /** Row id for a local folder (reader identity threading); null when unregistered. */
-    suspend fun getLocalNovelId(folder: String): Long? {
-        return runCatching { novelRepository.getNovelByLocalFolder(folder)?.id }.getOrNull()
+    private data class PipelineOutput(
+        val categories: ImmutableList<NovelCategory>,
+        val items: ImmutableList<NovelLibraryItem>,
+        val sortMode: SortMode,
+        val sortDescending: Boolean,
+        val categorySortOverrides: Map<String, Pair<SortMode, Boolean>>,
+        val filters: NovelLibraryFilters,
+        val showHiddenCategories: Boolean,
+        val index: NovelLibraryIndex,
+    )
+
+    private fun getFavoritesFlow(): Flow<List<NovelLibraryItem>> {
+        val downloadChanges = runCatching { Injekt.get<NovelDownloadManager>().changes }
+            .getOrNull()
+            ?.onStart { emit(Unit) }
+            ?: kotlinx.coroutines.flow.flowOf(Unit)
+
+        return combine(
+            novelRepository.getLibraryNovelsAsFlow(),
+            downloadChanges,
+        ) { libraryNovels, _ ->
+            val dm = runCatching { Injekt.get<NovelDownloadManager>() }.getOrNull()
+            libraryNovels.map { entry ->
+                val downloadCount = if (entry.isLocal || dm == null) {
+                    0L
+                } else {
+                    runCatching {
+                        val chapters = novelChapterRepository.getChaptersByNovelId(entry.id)
+                        dm.getDownloadedCount(entry.id, chapters).toLong()
+                    }.getOrDefault(0L)
+                }
+                NovelLibraryItem(
+                    libraryNovel = entry,
+                    downloadCount = downloadCount,
+                )
+            }
+        }
+    }
+
+    private fun getFiltersFlow(): Flow<NovelLibraryFilters> {
+        return combine(
+            combine(
+                libraryPreferences.filterDownloaded().changes(),
+                libraryPreferences.filterUnread().changes(),
+                libraryPreferences.filterStarted().changes(),
+                ::Triple,
+            ),
+            combine(
+                libraryPreferences.filterBookmarked().changes(),
+                libraryPreferences.filterCompleted().changes(),
+                libraryPreferences.filterLocal().changes(),
+                ::Triple,
+            ),
+        ) { (downloaded, unread, started), (bookmarked, completed, local) ->
+            NovelLibraryFilters(
+                downloaded = downloaded,
+                unread = unread,
+                started = started,
+                bookmarked = bookmarked,
+                completed = completed,
+                local = local,
+            )
+        }.distinctUntilChanged()
+    }
+
+    private fun currentFiltersFromPrefs() = NovelLibraryFilters(
+        downloaded = libraryPreferences.filterDownloaded().get(),
+        unread = libraryPreferences.filterUnread().get(),
+        started = libraryPreferences.filterStarted().get(),
+        bookmarked = libraryPreferences.filterBookmarked().get(),
+        completed = libraryPreferences.filterCompleted().get(),
+        local = libraryPreferences.filterLocal().get(),
+    )
+
+    private fun loadCategorySortOverrides(categories: List<NovelCategory>): Map<String, Pair<SortMode, Boolean>> {
+        return categories.mapNotNull { cat ->
+            val raw = libraryPreferences.categorySortMode(cat.id).get()
+            if (raw.isBlank()) return@mapNotNull null
+            val mode = runCatching { SortMode.valueOf(raw) }.getOrNull() ?: return@mapNotNull null
+            val desc = libraryPreferences.categorySortDescending(cat.id).get()
+            cat.id to (mode to desc)
+        }.toMap()
     }
 
     fun loadLibrary() {
-        screenModelScope.launch {
-            val categories = novelCategoryRepository.getAll().map { it.toUiCategory() }
-            // Source-built reader-cache books (src_*) are not library entries:
-            // only explicit imports and favorites appear here.
-            val books = BookStorage.loadAllBooks(app)
-                .filterNot { it.id.startsWith("src_") }
-            val sourceNovels = novelRepository.getFavorites()
-            val bookIds = books.map { it.id }.toSet()
-            val sourceManager = Injekt.get<chimahon.novel.manager.NovelSourceManager>()
-            val linkedSourceNovelIds = sourceNovels.filterNot { it.source == Novel.LOCAL_SOURCE_ID }
-                .mapNotNull { novel ->
-                    val folder = novel.localFolder?.takeIf { it in bookIds }
-                        ?: libraryPreferences.downloadedBookFolder(novel.id).get().takeIf { it in bookIds }
-                        ?: runCatching {
-                            (sourceManager.getNovelSource(novel.source) as? eu.kanade.tachiyomi.sourcenovel.NovelFileSource)
-                                ?.downloadFolderId(novel.url)?.takeIf { it in bookIds }
-                        }.getOrNull()
-                    folder?.let { it to novel.id }
-                }.groupBy({ it.first }, { it.second })
-                .mapNotNull { (folder, ids) -> ids.singleOrNull()?.let { folder to it } }.toMap()
-            linkedSourceNovelIds.forEach { (folder, novelId) ->
-                libraryPreferences.downloadedBookFolder(novelId).set(folder)
-            }
-            val localRows = novelRepository.getNovelsBySourceId(Novel.LOCAL_SOURCE_ID)
-            val localNovelIds = localRows
-                .mapNotNull { row -> row.localFolder?.takeIf { it.isNotBlank() }?.let { it to row.id } }
-                .toMap()
-            val unreadCounts = novelChapterRepository
-                .getUnreadCountsByNovelIds(sourceNovels.map { it.id })
-            val lastReadTimestamps = novelHistoryRepository
-                .getLatestLastReadByNovelIds(sourceNovels.map { it.id })
-            val categoryMap = novelCategoryRepository
-                .getCategoryIdsByNovelIds(sourceNovels.map { it.id } + localNovelIds.values)
-            val downloadCounts = try {
-                val dm = Injekt.get<chimahon.novel.download.NovelDownloadManager>()
-                sourceNovels.associate { novel ->
-                    val chapters = novelChapterRepository.getChaptersByNovelId(novel.id)
-                    novel.id to dm.getDownloadedCount(novel.id, chapters).toLong()
+        syncLocalFolders()
+    }
+
+    /**
+     * Lightweight background sync that discovers manually dropped folders in
+     * `localnovel/` (or private storage) not yet registered in `novels` (or
+     * missing a cover) and registers them. Newly registered rows appear in the
+     * UI automatically via [NovelRepository.getLibraryNovelsAsFlow].
+     */
+    private fun syncLocalFolders() {
+        if (syncJob?.isActive == true) {
+            syncRequested = true
+            return
+        }
+        syncJob = screenModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val existingLocal = novelRepository.getNovelsBySourceId(Novel.LOCAL_SOURCE_ID)
+                        val registeredFolders = existingLocal
+                            .mapNotNull { it.localFolder?.takeIf { f -> f.isNotBlank() } }
+                            .toSet()
+                        val coverlessFolders = existingLocal
+                            .filter { it.thumbnailUrl.isNullOrBlank() }
+                            .mapNotNull { it.localFolder?.takeIf { f -> f.isNotBlank() } }
+                            .toSet()
+                        val publicFolders = LocalNovelFiles.foldersWithEpub(app)
+                        val privateFolders = BookStorage.getBooksDirectory(app)
+                            .listFiles()
+                            ?.filter {
+                                it.isDirectory &&
+                                    !it.name.startsWith("src_") &&
+                                    !it.name.endsWith(".tmp") &&
+                                    !it.name.endsWith(".bak") &&
+                                    BookStorage.hasReadableBookContent(app, it.name)
+                            }
+                            ?.map { it.name }
+                            .orEmpty()
+                            .toSet()
+                        val allLiveFolders = publicFolders + privateFolders
+                        BookStorage.pruneCaches(app, allLiveFolders + registeredFolders)
+
+                        val registrar = Injekt.get<RegisterLocalNovelHome>()
+                        allLiveFolders
+                            .filter { it !in registeredFolders || it in coverlessFolders }
+                            .forEach { folder -> runCatching { registrar.register(folder) } }
+                    }
                 }
-            } catch (_: Exception) { emptyMap() }
-            // Empty local entries (folder without readable content): derived
-            // per load, never stored. Readability is one shared check, so the
-            // badge and the tap handler always agree.
-            val booksWithoutContent = books
-                .filter { !BookStorage.hasReadableBookContent(app, it.id) }
-                .map { it.id }
-                .toSet()
-
-            mutableState.update {
-                val activeCategoryId = it.activeCategory?.id
-                val updated = it.copy(
-                    isLoading = false,
-                    categories = categories.toImmutableList(),
-                    books = books.toImmutableList(),
-                    sourceNovels = sourceNovels.toImmutableList(),
-                    unreadCounts = unreadCounts.toImmutableMap(),
-                    downloadCounts = downloadCounts.toImmutableMap(),
-                    lastReadTimestamps = lastReadTimestamps.toImmutableMap(),
-                    novelCategoryIds = categoryMap.toImmutableMap(),
-                    booksWithoutContent = booksWithoutContent,
-                    localNovelIds = localNovelIds,
-                    linkedSourceNovelIds = linkedSourceNovelIds,
-                )
-                updated.copy(
-                    activeCategoryIndex = updated.displayedCategories.indexOfFirst { category -> category.id == activeCategoryId }
-                        .takeIf { index -> index >= 0 } ?: updated.coercedActiveCategoryIndex,
-                )
-            }
-
-            // Orphan content dirs (files, no row — manually copied folders):
-            // register silently so history and resume work like any import.
-            // Books with a loose EPUB but nothing extracted yet count too —
-            // register() extracts on demand through the source. Rows missing a
-            // cover re-register as well (self-heal for the pre-EPUB-cover era).
-            // No reload; cards already render from the scan.
-            screenModelScope.launch {
-                runCatching {
-                    // Cache hygiene first: externally-deleted books orphan
-                    // their extraction cache; crashed imports leave temps.
-                    // Live = scan presence + rows (re-extract self-heals).
-                    BookStorage.pruneCaches(
-                        app,
-                        (books.map { it.id } + localNovelIds.keys).toSet(),
-                    )
-                    val registrar = Injekt.get<RegisterLocalNovelHome>()
-                    val epubFolders = chimahon.novel.source.LocalNovelFiles.foldersWithEpub(app)
-                    val coverless = localRows
-                        .filter { it.thumbnailUrl.isNullOrBlank() }
-                        .mapNotNull { it.localFolder?.takeIf { f -> f.isNotBlank() } }
-                        .toSet()
-                    books.filter {
-                        // Readable = extracted content stages/can-stage, or a
-                        // loose public `.epub` (either scheme — register()
-                        // extracts on demand). Empty dirs stay out.
-                        (it.id !in localNovelIds || it.id in coverless) &&
-                            (it.id !in booksWithoutContent || it.id in epubFolders)
-                    }.forEach { runCatching { registrar.register(it.id) } }
+            } finally {
+                syncJob = null
+                if (syncRequested) {
+                    syncRequested = false
+                    syncLocalFolders()
                 }
             }
         }
     }
 
-    private fun DbNovelCategory.toUiCategory(): chimahon.novel.data.NovelCategory {
-        return chimahon.novel.data.NovelCategory(
+    private fun DbNovelCategory.toUiCategory(): NovelCategory {
+        return NovelCategory(
             id = if (id == 0L) "default" else id.toString(),
             name = name,
             order = order,
@@ -215,79 +344,69 @@ class NovelLibraryScreenModel(
     }
 
     fun search(query: String?) {
-        _searchQuery.value = query
+        mutableState.update { it.copy(searchQuery = query) }
     }
 
     fun updateActiveCategoryIndex(index: Int) {
-        mutableState.update { it.copy(activeCategoryIndex = index) }
+        val newIndex = mutableState.updateAndGet { state ->
+            state.copy(activeCategoryIndex = index)
+        }.coercedActiveCategoryIndex
+        libraryPreferences.lastUsedCategory().set(newIndex)
     }
 
-    fun toggleSelection(bookId: String) {
+    fun toggleSelection(novelId: Long) {
         mutableState.update { state ->
-            val selection = state.selection.toMutableList()
-            if (selection.contains(bookId)) {
-                selection.remove(bookId)
-            } else {
-                selection.add(bookId)
+            val selection = state.selection.toMutableSet()
+            if (!selection.remove(novelId)) {
+                selection.add(novelId)
             }
-            state.copy(selection = selection.toImmutableList())
+            state.copy(selection = selection.toImmutableSet())
         }
     }
 
     fun clearSelection() {
-        mutableState.update { it.copy(selection = persistentListOf()) }
+        mutableState.update { it.copy(selection = persistentSetOf()) }
     }
 
     fun selectAll() {
         mutableState.update { state ->
             val ids = state.activeCategory?.let { state.getItemsForCategory(it).map { item -> item.id } }.orEmpty()
-            state.copy(selection = (state.selection + ids).distinct().toImmutableList())
+            state.copy(selection = (state.selection + ids).toImmutableSet())
         }
     }
 
     fun invertSelection() {
         mutableState.update { state ->
             val ids = state.activeCategory?.let { state.getItemsForCategory(it).map { item -> item.id } }.orEmpty().toSet()
-            val newSelection = (state.selection.filterNot { it in ids } + (ids - state.selection.toSet())).toImmutableList()
+            val newSelection = (state.selection.filterNot { it in ids } + (ids - state.selection)).toImmutableSet()
             state.copy(selection = newSelection)
         }
     }
 
     fun deleteSelected(deleteFromLibrary: Boolean = true, deleteDownloadedFiles: Boolean = false) {
         screenModelScope.launch {
-            val state = mutableState.value
-            val selected = state.selection.toSet()
+            val selectedItems = mutableState.value.selectedItems
             if (deleteDownloadedFiles) {
-                state.books.filter { it.id in selected }.forEach { book ->
-                    BookStorage.deleteBook(app, book.id)
-                }
-                // Deleting with downloads checked also wipes online novel
-                // download dirs + index entries.
-                val downloadManager = runCatching { Injekt.get<chimahon.novel.download.NovelDownloadManager>() }.getOrNull()
-                val sourceManager = runCatching { Injekt.get<chimahon.novel.manager.NovelSourceManager>() }.getOrNull()
-                if (downloadManager != null && sourceManager != null) {
-                    state.sourceNovels.filter { sourceNovelLibraryItemId(it.id) in selected }.forEach { novel ->
-                        val source = runCatching { sourceManager.getNovelSource(novel.source) }.getOrNull()
+                val downloadManager = runCatching { Injekt.get<NovelDownloadManager>() }.getOrNull()
+                val sourceManager = runCatching { Injekt.get<NovelSourceManager>() }.getOrNull()
+                selectedItems.forEach { item ->
+                    if (item.isLocal) {
+                        item.localFolder?.let { folder -> BookStorage.deleteBook(app, folder) }
+                    } else if (downloadManager != null && sourceManager != null) {
+                        val source = runCatching { sourceManager.getNovelSource(item.novel.source) }.getOrNull()
                         if (source != null) {
-                            runCatching { downloadManager.deleteNovel(novel, source) }
+                            runCatching { downloadManager.deleteNovel(item.novel, source) }
                         }
                     }
                 }
             }
             if (deleteFromLibrary) {
-                val updateNovel = Injekt.get<chimahon.novel.interactor.UpdateNovel>()
-                state.sourceNovels.filter { sourceNovelLibraryItemId(it.id) in selected }.forEach { novel ->
-                    runCatching { updateNovel.awaitUpdateFavorite(novel.id, false) }
-                }
-                state.books.filter { it.id in selected }.forEach { book ->
-                    val localNovel = novelRepository.getNovelByUrlAndSourceId("local://${book.id}", Novel.LOCAL_SOURCE_ID)
-                    if (localNovel != null) {
-                        runCatching { updateNovel.awaitUpdateFavorite(localNovel.id, false) }
-                    }
+                val updateNovel = Injekt.get<UpdateNovel>()
+                selectedItems.forEach { item ->
+                    runCatching { updateNovel.awaitUpdateFavorite(item.id, false) }
                 }
             }
             clearSelection()
-            loadLibrary()
         }
     }
 
@@ -303,13 +422,11 @@ class NovelLibraryScreenModel(
             var imported = 0
             var errors = 0
             uris.forEach { uri ->
-                // UniFile-first import target (public localnovel on any
-                // scheme); null root falls back to the private dir inside.
                 val result = BookImporter.importEpub(
                     app,
                     uri,
                     categoryIds,
-                    targetRootUni = chimahon.novel.source.LocalNovelFiles.publicRootUni(app),
+                    targetRootUni = LocalNovelFiles.publicRootUni(app),
                 )
                 val metadata = result.metadata
                 if (metadata != null) {
@@ -317,57 +434,43 @@ class NovelLibraryScreenModel(
                     runCatching {
                         val novelId = Injekt.get<RegisterLocalNovelHome>()
                             .register(metadata.id)
-                        // UI string ids are DB ids stringified ("default" = system 0L).
                         if (novelId != null && categoryIds != null) {
                             val longIds = categoryIds
                                 .filter { it.isNotBlank() }
                                 .mapNotNull { if (it == "default") 0L else it.toLongOrNull() }
                             if (longIds.isNotEmpty()) {
-                                Injekt.get<chimahon.novel.interactor.SetNovelCategories>()
+                                Injekt.get<SetNovelCategories>()
                                     .await(novelId, longIds)
                             }
                         }
                     }
-                } else errors++
+                } else {
+                    errors++
+                }
             }
-            loadLibrary()
             mutableState.update { it.copy(isImporting = false, importResult = Pair(imported, errors)) }
         }
     }
 
     fun resetStatsForSelected() {
         screenModelScope.launch {
-            val state = mutableState.value
-            state.selection.forEach { bookId ->
+            val selectedIds = mutableState.value.selection.toList()
+            selectedIds.forEach { novelId ->
                 runCatching {
-                    val novelId = novelRepository.getNovelByLocalFolder(bookId)?.id ?: return@forEach
-                    // Stats + history go; chapter read marks stay (manga keeps
-                    // library state on stats reset too).
                     Injekt.get<NovelReadingStatsRepository>().deleteByNovelId(novelId)
                     novelHistoryRepository.deleteHistoryByNovelIds(listOf(novelId))
                 }
             }
             clearSelection()
-            loadLibrary()
         }
     }
 
     fun showChangeCategoryDialog() {
         val s = mutableState.value
         val userCategories = s.categories.filterNot { it.isSystemCategory }
+        val novelIds = s.selection.toList()
+        if (novelIds.isEmpty()) return
         screenModelScope.launch {
-            val novelIds = mutableSetOf<Long>()
-            for (id in s.selection.distinct()) {
-                val novelId = s.linkedSourceNovelIds[id]
-                    ?: s.sourceNovels.firstOrNull { sourceNovelLibraryItemId(it.id) == id }?.id
-                    ?: novelRepository.getNovelByLocalFolder(id)?.id
-                    ?: Injekt.get<RegisterLocalNovelHome>().register(id)
-                if (novelId == null) {
-                    app.toast(MR.strings.internal_error)
-                    return@launch
-                }
-                novelIds += novelId
-            }
             val allSets = novelIds.map { novelCategoryRepository.getByNovelId(it).map { category -> category.id }.toSet() }
             val commonCategoryIds = if (allSets.isEmpty()) {
                 emptySet()
@@ -375,41 +478,31 @@ class NovelLibraryScreenModel(
                 allSets.reduce { set1, set2 -> set1.intersect(set2) }
             }
             val commonCategories = userCategories.filter { it.id.toLongOrNull() in commonCategoryIds }
-
             val mixCategoryIds = if (allSets.isEmpty()) {
                 emptySet()
             } else {
                 allSets.flatMap { it }.distinct().toSet() - commonCategoryIds
             }
-            showChangeCategoryDialog(novelIds.toList(), userCategories, commonCategories, mixCategoryIds)
-        }
-    }
+            val mixCategories = userCategories.filter { it.id.toLongOrNull() in mixCategoryIds }
 
-    private fun showChangeCategoryDialog(
-        novelIds: List<Long>,
-        userCategories: List<NovelCategory>,
-        commonCategories: List<NovelCategory>,
-        mixCategoryIds: Set<Long>,
-    ) {
-        val mixCategories = userCategories.filter { it.id.toLongOrNull() in mixCategoryIds }
+            val preselected = userCategories.map { cat ->
+                val mapped = Category(
+                    id = cat.id.toLong(),
+                    name = cat.name,
+                    order = cat.order.toLong(),
+                    flags = cat.flags,
+                    hidden = false,
+                )
+                when (cat) {
+                    in commonCategories -> CheckboxState.State.Checked(mapped)
+                    in mixCategories -> CheckboxState.TriState.Exclude(mapped)
+                    else -> CheckboxState.State.None(mapped)
+                }
+            }.toImmutableList()
 
-        val preselected = userCategories.map { cat ->
-            val mapped = Category(
-                id = cat.id.toLong(),
-                name = cat.name,
-                order = cat.order.toLong(),
-                flags = cat.flags,
-                hidden = false,
-            )
-            when (cat) {
-                in commonCategories -> CheckboxState.State.Checked(mapped)
-                in mixCategories -> CheckboxState.TriState.Exclude(mapped)
-                else -> CheckboxState.State.None(mapped)
+            mutableState.update {
+                it.copy(dialog = Dialog.ChangeCategory(novelIds.toImmutableList(), preselected))
             }
-        }.toImmutableList()
-
-        mutableState.update {
-            it.copy(dialog = Dialog.ChangeCategory(novelIds.toImmutableList(), preselected))
         }
     }
 
@@ -421,10 +514,9 @@ class NovelLibraryScreenModel(
         screenModelScope.launchNonCancellable {
             novelIds.distinct().forEach { novelId ->
                 val current = novelCategoryRepository.getByNovelId(novelId).map { it.id }.toSet()
-                Injekt.get<chimahon.novel.interactor.SetNovelCategories>()
+                Injekt.get<SetNovelCategories>()
                     .await(novelId, (current - removeCategories.toSet() + addCategories).toList())
             }
-            loadLibrary()
         }
     }
 
@@ -437,37 +529,36 @@ class NovelLibraryScreenModel(
     }
 
     fun showEditDialog() {
-        val state = mutableState.value
-        if (state.selection.size == 1) {
-            val bookId = state.selection.first()
-            val book = state.books.find { it.id == bookId }
-            if (book != null) {
-                mutableState.update { it.copy(dialog = Dialog.EditBook(book)) }
-            }
+        val selected = mutableState.value.selectedItems
+        if (selected.size == 1) {
+            mutableState.update { it.copy(dialog = Dialog.EditNovel(selected.first().novel)) }
         }
     }
 
-    fun updateBookMetadata(book: BookMetadata, selectedOverride: String) {
+    fun updateNovelMetadata(
+        novel: Novel,
+        title: String,
+        author: String?,
+        lang: String?,
+        selectedOverride: String,
+    ) {
         screenModelScope.launch {
             runCatching {
-                novelRepository.getNovelByLocalFolder(book.id)?.let { novel ->
-                    Injekt.get<chimahon.novel.interactor.UpdateNovel>().await(
-                        NovelUpdate(
-                            id = novel.id,
-                            title = book.title,
-                            author = book.author,
-                            lang = book.lang,
-                        )
-                    )
-                }
+                Injekt.get<UpdateNovel>().await(
+                    NovelUpdate(
+                        id = novel.id,
+                        title = title.ifBlank { novel.title },
+                        author = author?.ifBlank { null },
+                        lang = lang?.ifBlank { null },
+                    ),
+                )
             }
 
-            // Save override
+            val overrideTargetId = novel.localFolder?.takeIf { it.isNotBlank() } ?: novel.id.toString()
             val dictPrefs = Injekt.get<eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences>()
-            val novelOverrideKey = chimahon.dictionary.DictionaryProfileResolver.novelOverrideKey(book.id)
+            val novelOverrideKey = chimahon.dictionary.DictionaryProfileResolver.novelOverrideKey(overrideTargetId)
             dictPrefs.rawProfileOverride(novelOverrideKey).set(selectedOverride)
 
-            loadLibrary()
             closeDialog()
         }
     }
@@ -481,7 +572,15 @@ class NovelLibraryScreenModel(
     }
 
     enum class SortMode {
-        Alphabetical, DateAdded, LastRead
+        Alphabetical,
+        DateAdded,
+        LastRead,
+        UnreadCount,
+        TotalChapters,
+        ReadingProgress,
+        CharacterCount,
+        LastUpdate,
+        Random,
     }
 
     sealed interface Dialog {
@@ -492,173 +591,96 @@ class NovelLibraryScreenModel(
         data object DeleteConfirm : Dialog
         data object SortFilter : Dialog
         data object Settings : Dialog
-        data class EditBook(val book: BookMetadata) : Dialog
+        data class EditNovel(val novel: Novel) : Dialog
     }
 
     @Immutable
     data class State(
         val isLoading: Boolean = true,
         val categories: ImmutableList<NovelCategory> = persistentListOf(),
-        val books: ImmutableList<BookMetadata> = persistentListOf(),
-        val sourceNovels: ImmutableList<Novel> = persistentListOf(),
+        val items: ImmutableList<NovelLibraryItem> = persistentListOf(),
         val searchQuery: String? = null,
-        val selection: ImmutableList<String> = persistentListOf(),
+        val selection: ImmutableSet<Long> = persistentSetOf(),
         val activeCategoryIndex: Int = 0,
         val dialog: Dialog? = null,
         val sortMode: SortMode = SortMode.DateAdded,
         val sortDescending: Boolean = true,
+        val categorySortOverrides: Map<String, Pair<SortMode, Boolean>> = emptyMap(),
+        val filters: NovelLibraryFilters = NovelLibraryFilters(),
+        val randomSeed: Long = 0L,
         val isImporting: Boolean = false,
         val importResult: Pair<Int, Int>? = null,
         val showHiddenCategories: Boolean = false,
-        val unreadCounts: Map<Long, Long> = emptyMap(),
-        val downloadCounts: Map<Long, Long> = emptyMap(),
-        val lastReadTimestamps: Map<Long, Long> = emptyMap(),
-        val novelCategoryIds: Map<Long, List<Long>> = emptyMap(),
-        val booksWithoutContent: Set<String> = emptySet(),
-        val localNovelIds: Map<String, Long> = emptyMap(),
-        val linkedSourceNovelIds: Map<String, Long> = emptyMap(),
+        val index: NovelLibraryIndex = NovelLibraryIndex.Empty,
         val deleteDialogDownloadFiles: Boolean = false,
         val groupType: Int = LibraryGroup.BY_DEFAULT,
     ) {
         val hasActiveFilters: Boolean
-            get() = searchQuery != null || sortMode != SortMode.DateAdded || !sortDescending
-        val isLibraryEmpty: Boolean = books.isEmpty() && sourceNovels.isEmpty()
-        val selectionMode: Boolean = selection.isNotEmpty()
+            get() = filters.hasActiveFilters
+        val isLibraryEmpty: Boolean
+            get() = items.isEmpty()
+        val selectionMode: Boolean
+            get() = selection.isNotEmpty()
+        val selectedItems: List<NovelLibraryItem>
+            get() = if (selection.isEmpty()) emptyList() else items.filter { it.id in selection }
+
+        fun activeSortForCurrentCategory(): Pair<SortMode, Boolean> {
+            val catId = activeCategory?.id
+            return (catId?.let { categorySortOverrides[it] }) ?: (sortMode to sortDescending)
+        }
 
         val displayedCategories: List<NovelCategory>
             get() = when (groupType) {
                 LibraryGroup.BY_SOURCE -> {
                     val list = mutableListOf<NovelCategory>()
-                    if (books.isNotEmpty()) {
+                    val allItems = index.displayedCategories.flatMap { index.itemsFor(it) }.distinctBy { it.id }
+                    if (allItems.any { it.isLocal }) {
                         list.add(NovelCategory(id = "group_source_local", name = "Local", order = 0))
                     }
-                    val sourceManager = uy.kohesive.injekt.Injekt.get<chimahon.novel.manager.NovelSourceManager>()
-                    val sources = sourceNovels.map { it.source }.distinct().filterNot { it == Novel.LOCAL_SOURCE_ID }
+                    val sourceManager = Injekt.get<NovelSourceManager>()
+                    val sources = allItems.filterNot { it.isLocal }.map { it.novel.source }.distinct()
                     sources.forEachIndexed { idx, sId ->
                         val sName = sourceManager.getNovelSource(sId)?.name ?: "Source $sId"
                         list.add(NovelCategory(id = "group_source_$sId", name = sName, order = idx + 1))
                     }
-                    list.ifEmpty { categories }
+                    list.ifEmpty { index.displayedCategories }
                 }
                 LibraryGroup.UNGROUPED -> {
                     listOf(NovelCategory(id = "group_ungrouped", name = "All", order = 0))
                 }
-                else -> {
-                    categories.filterNot {
-                        it.isSystemCategory && getItemsForCategory(it).isEmpty()
-                    }.filterNot {
-                        it.hidden && !showHiddenCategories
-                    }
-                }
+                else -> index.displayedCategories
             }
 
         val coercedActiveCategoryIndex: Int
             get() = activeCategoryIndex.coerceIn(0, (displayedCategories.size - 1).coerceAtLeast(0))
-        
+
         val activeCategory: NovelCategory?
             get() = displayedCategories.getOrNull(coercedActiveCategoryIndex)
 
         fun getItemsForCategory(category: NovelCategory): List<NovelLibraryItem> {
-            val query = searchQuery
-            val localItems = books
-                .filter { query == null || it.title?.contains(query, ignoreCase = true) == true }
-                .map { NovelLibraryItem.LocalBook(it) }
-            val sourceItems = sourceNovels
-                // Local-source rows are represented by the file-scan cards above
-                // (LocalBook owns MISSING/add-files/folder routing); rendering both
-                // showed every import twice.
-                .filterNot { it.source == Novel.LOCAL_SOURCE_ID }
-                .filterNot { it.id in linkedSourceNovelIds.values }
-                .filter { query == null || it.title.contains(query, ignoreCase = true) }
-                .map { NovelLibraryItem.SourceNovel(it, unreadCount = unreadCounts[it.id]?.toInt() ?: 0, downloadCount = downloadCounts[it.id]?.toInt() ?: 0) }
-
-            val allItems = when (groupType) {
+            return when (groupType) {
                 LibraryGroup.BY_SOURCE -> {
+                    val allItems = index.displayedCategories.flatMap { index.itemsFor(it) }.distinctBy { it.id }
                     if (category.id == "group_source_local") {
-                        localItems
+                        allItems.filter { it.isLocal }
                     } else {
                         val sId = category.id.removePrefix("group_source_").toLongOrNull()
-                        sourceItems.filter { it.novel.source == sId }
+                        allItems.filter { !it.isLocal && it.novel.source == sId }
                     }
                 }
                 LibraryGroup.UNGROUPED -> {
-                    localItems + sourceItems
+                    index.displayedCategories.flatMap { index.itemsFor(it) }.distinctBy { it.id }
                 }
-                else -> {
-                    val knownCategoryIds = categories.map { it.id }.toSet()
-                    (localItems + sourceItems).filter { item ->
-                        when (item) {
-                            is NovelLibraryItem.LocalBook -> {
-                                val novelId = linkedSourceNovelIds[item.metadata.id] ?: localNovelIds[item.metadata.id]
-                                if (novelId != null) {
-                                    val rowIds = novelCategoryIds[novelId].orEmpty().filter { it > 0L }
-                                    if (category.isSystemCategory) {
-                                        rowIds.isEmpty()
-                                    } else {
-                                        val dbId = category.id.toLongOrNull()
-                                        dbId != null && rowIds.contains(dbId)
-                                    }
-                                } else {
-                                    val ids = item.metadata.normalizedCategoryIds(knownCategoryIds)
-                                    if (category.isSystemCategory) {
-                                        ids.isEmpty() || ids.contains(NovelCategory.UNCATEGORIZED_ID)
-                                    } else {
-                                        ids.contains(category.id)
-                                    }
-                                }
-                            }
-                            is NovelLibraryItem.SourceNovel -> {
-                                val ids = novelCategoryIds[item.novel.id].orEmpty().filter { it > 0L }
-                                if (category.isSystemCategory) {
-                                    ids.isEmpty()
-                                } else {
-                                    val dbId = category.id.toLongOrNull()
-                                    dbId != null && ids.contains(dbId)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            val comparator: Comparator<NovelLibraryItem> = when (sortMode) {
-                SortMode.Alphabetical -> compareBy({ it.title.lowercase() }, { it.id })
-                SortMode.DateAdded -> compareBy<NovelLibraryItem> { item ->
-                    when (item) {
-                        is NovelLibraryItem.LocalBook -> item.metadata.dateAdded
-                        is NovelLibraryItem.SourceNovel -> item.novel.dateAdded
-                    }
-                }
-                SortMode.LastRead -> compareBy<NovelLibraryItem> { item ->
-                    when (item) {
-                        is NovelLibraryItem.LocalBook -> item.metadata.lastAccess
-                        is NovelLibraryItem.SourceNovel ->
-                            lastReadTimestamps[item.novel.id] ?: 0L
-                    }
-                }
-            }
-            val tieBreaker = compareBy<NovelLibraryItem>({ it.title.lowercase() }, { it.id })
-            return if (sortDescending) {
-                allItems.sortedWith(comparator.reversed().then(tieBreaker))
-            } else {
-                allItems.sortedWith(comparator.then(tieBreaker))
-            }
-        }
-
-        private fun BookMetadata.normalizedCategoryIds(knownCategoryIds: Set<String>): List<String> {
-            val distinctIds = categoryIds
-                .filter { it.isNotBlank() }
-                .distinct()
-
-            val nonDefaultIds = distinctIds.filterNot { it == NovelCategory.UNCATEGORIZED_ID }
-            return if (nonDefaultIds.isNotEmpty()) {
-                nonDefaultIds.filter { it in knownCategoryIds }
-            } else {
-                distinctIds
+                else -> index.itemsFor(category)
             }
         }
 
         fun getItemCountForCategory(category: NovelCategory): Int {
-            return getItemsForCategory(category).size
+            return if (groupType == LibraryGroup.BY_DEFAULT) {
+                index.countFor(category)
+            } else {
+                getItemsForCategory(category).size
+            }
         }
 
         fun getToolbarTitle(
@@ -677,18 +699,72 @@ class NovelLibraryScreenModel(
             val count = when {
                 !showCount -> null
                 !showTabs && category != null -> getItemCountForCategory(category)
-                else -> books.size + sourceNovels.size
+                else -> index.totalItemCount
             }
             return LibraryToolbarTitle(title, count)
         }
     }
-    
+
     fun setSort(mode: SortMode, descending: Boolean) {
-        libraryPreferences.sortMode().set(mode.name)
-        libraryPreferences.sortDescending().set(descending)
-        mutableState.update { it.copy(sortMode = mode, sortDescending = descending) }
+        val catId = mutableState.value.activeCategory?.id
+        if (mode == SortMode.Random) {
+            mutableState.update { it.copy(randomSeed = System.currentTimeMillis()) }
+        }
+        if (catId != null) {
+            libraryPreferences.categorySortMode(catId).set(mode.name)
+            libraryPreferences.categorySortDescending(catId).set(descending)
+        } else {
+            libraryPreferences.sortMode().set(mode.name)
+            libraryPreferences.sortDescending().set(descending)
+        }
+        sortTrigger.value = System.nanoTime()
     }
-    
+
+    fun toggleFilter(pref: (NovelLibraryPreferences) -> Preference<TriState>) {
+        val target = pref(libraryPreferences)
+        target.set(target.get().next())
+    }
+
+    fun filterDownloaded() = libraryPreferences.filterDownloaded()
+    fun filterUnread() = libraryPreferences.filterUnread()
+    fun filterStarted() = libraryPreferences.filterStarted()
+    fun filterBookmarked() = libraryPreferences.filterBookmarked()
+    fun filterCompleted() = libraryPreferences.filterCompleted()
+    fun filterLocal() = libraryPreferences.filterLocal()
+
+    fun downloadBadge() = libraryPreferences.downloadBadge()
+    fun unreadBadge() = libraryPreferences.unreadBadge()
+    fun localBadge() = libraryPreferences.localBadge()
+    fun languageBadge() = libraryPreferences.languageBadge()
+    fun progressBadge() = libraryPreferences.progressBadge()
+
+    /** Resolves the target directory & chapter ID to jump straight into reading for Continue Reading. */
+    suspend fun resolveContinueTarget(item: NovelLibraryItem): Triple<java.io.File, Long?, Long?>? {
+        val folder = item.localFolder ?: return null
+        return withContext(Dispatchers.IO) {
+            val chapters = runCatching {
+                novelChapterRepository.getChaptersByNovelId(item.id).sortedBy { ch -> ch.chapterNumber }
+            }.getOrNull().orEmpty()
+            val latestHistoryId = runCatching {
+                novelHistoryRepository.getLatestHistoryByNovelId(item.id)?.chapterId
+            }.getOrNull()
+            val targetChapter = chapters.firstOrNull { it.id == latestHistoryId && !it.read }
+                ?: chapters.firstOrNull { !it.read }
+                ?: chapters.firstOrNull { it.id == latestHistoryId }
+                ?: chapters.firstOrNull()
+            val volumeFileName = targetChapter?.url
+                ?.takeIf { NovelLocalSource.isVolumeChapterUrl(it) }
+                ?.let { NovelLocalSource.splitChapterUrl(it).second }
+            val dir = LocalNovelFiles.ensureReadableDir(app, folder, volumeFileName)
+                ?: BookStorage.getBookDirectory(app, folder)
+            if (BookStorage.hasImportedBookContent(dir)) {
+                Triple(dir, item.id, targetChapter?.id)
+            } else {
+                null
+            }
+        }
+    }
+
     fun showSortDialog() {
         mutableState.update { it.copy(dialog = Dialog.SortFilter) }
     }
@@ -715,10 +791,13 @@ class NovelLibraryScreenModel(
 
     fun showHiddenCategories() = libraryPreferences.showHiddenCategories()
 
-    fun getRandomBookForCurrentCategory(): BookMetadata? {
+    fun openSingleVolumeDirectly() = libraryPreferences.openSingleVolumeDirectly()
+
+    fun showContinueReadingButton() = libraryPreferences.showContinueReadingButton()
+
+    fun getRandomItemForCurrentCategory(): NovelLibraryItem? {
         val s = mutableState.value
         val category = s.activeCategory ?: return null
-        val items = s.getItemsForCategory(category)
-        return items.filterIsInstance<NovelLibraryItem.LocalBook>().randomOrNull()?.metadata
+        return s.getItemsForCategory(category).randomOrNull()
     }
 }

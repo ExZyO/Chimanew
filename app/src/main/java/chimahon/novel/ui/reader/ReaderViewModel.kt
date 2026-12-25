@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import chimahon.nativeepub.NativeEpub
 import chimahon.novel.data.BookMetadata
 import chimahon.novel.data.BookStorage
 import chimahon.novel.data.Bookmark
@@ -52,20 +53,25 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
-// ─── Commands ─────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Commands â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-sealed interface WebViewCommand {
-    data class LoadChapter(val url: String, val progress: Double) : WebViewCommand
-    data class LoadChapterHtml(val url: String, val html: String, val progress: Double) : WebViewCommand
-    data class JumpToFragment(val fragment: String) : WebViewCommand
-    data class UpdateTextColor(val hex: String?) : WebViewCommand
-    data class ChangeMode(val continuous: Boolean) : WebViewCommand
-    data class ApplySettings(val settings: ReaderSettings) : WebViewCommand
-    data class ChangeFocusMode(val focusMode: Boolean) : WebViewCommand
-    data class Paginate(val forward: Boolean) : WebViewCommand
-    data object ClearSelection : WebViewCommand
-    data class HighlightSelection(val charCount: Int) : WebViewCommand
-    data class GetSelectionRects(val charCount: Int, val startOffset: Int = 0) : WebViewCommand
+sealed interface ReaderCommand {
+    data class LoadChapter(val url: String, val progress: Double) : ReaderCommand
+    data class LoadChapterHtml(val url: String, val html: String, val progress: Double) : ReaderCommand
+    data class JumpToFragment(val fragment: String) : ReaderCommand
+    data class UpdateTextColor(val hex: String?) : ReaderCommand
+    data class ChangeMode(val continuous: Boolean) : ReaderCommand
+    data class ApplySettings(val settings: ReaderSettings) : ReaderCommand
+    data class ChangeFocusMode(val focusMode: Boolean) : ReaderCommand
+    data class Paginate(val forward: Boolean) : ReaderCommand
+    data class SeekPage(val pageIndex: Int) : ReaderCommand
+    data object ClearSelection : ReaderCommand
+    data class HighlightSelection(val charCount: Int) : ReaderCommand
+    data class GetSelectionRects(val charCount: Int, val startOffset: Int = 0) : ReaderCommand
+    data class AddHighlight(val spine: Int, val begin: Int, val end: Int, val text: String, val color: Int) : ReaderCommand
+    data class DeleteHighlight(val id: Long) : ReaderCommand
+    data class SetHighlights(val highlights: List<tachiyomi.domain.novel.model.NovelHighlight>) : ReaderCommand
+    data class JumpToOffset(val spine: Int, val offset: Int) : ReaderCommand
 }
 
 data class ReaderSettings(
@@ -86,6 +92,8 @@ data class ReaderSettings(
     val hideFurigana: Boolean = false,
     val layoutAdvanced: Boolean = false,
     val tapZonePercent: Int = 20,
+    val tapHudZone: chimahon.novel.data.NovelTapHudZone = chimahon.novel.data.NovelTapHudZone.EDGES,
+    val invertTapZones: Boolean = false,
     val continuousMode: Boolean = false,
 )
 
@@ -95,19 +103,35 @@ enum class EinkRefreshColor {
     WHITE_BLACK,
 }
 
-// ─── Bridge ───────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Bridge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-class WebViewBridge {
+class ReaderBridge {
     var chapterUrl: String? by mutableStateOf(null)
         private set
     var chapterTitle: String? by mutableStateOf(null)
         private set
     var progress: Double by mutableDoubleStateOf(0.0)
         private set
-    val pendingCommands = mutableStateListOf<WebViewCommand>()
+    var pageIndex: Int by mutableIntStateOf(0)
+        private set
+    var pageCount: Int by mutableIntStateOf(0)
+        private set
+    val pendingCommands = mutableStateListOf<ReaderCommand>()
 
-    fun send(command: WebViewCommand) {
+    // Event-driven wakeup for the native reader's command drain. The old
+    // The old WebView consumed commands during composition; the native view used to
+    // poll every 33 ms forever, waking the process ~30x/s at idle.
+    private val _commandSignal = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 64,
+    )
+    val commandSignal: kotlinx.coroutines.flow.SharedFlow<Unit> = _commandSignal
+
+    suspend fun awaitCommandSignal() = _commandSignal.first()
+
+    fun send(command: ReaderCommand) {
         pendingCommands += command
+        _commandSignal.tryEmit(Unit)
     }
 
     fun updateState(url: String, progress: Double, title: String? = null) {
@@ -120,17 +144,27 @@ class WebViewBridge {
         this.progress = progress
     }
 
+    fun updatePageInfo(pageIndex: Int, pageCount: Int) {
+        this.pageIndex = pageIndex
+        this.pageCount = pageCount
+    }
+
     fun paginate(forward: Boolean) {
-        send(WebViewCommand.Paginate(forward))
+        send(ReaderCommand.Paginate(forward))
+    }
+
+    fun seekPage(pageIndex: Int) {
+        send(ReaderCommand.SeekPage(pageIndex))
     }
 }
 
-// ─── Loader ───────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Loader â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class ReaderLoaderViewModel(
     context: Context,
     book: BookMetadata,
     private val openNovelId: Long? = null,
+    private val explicitRootDir: File? = null,
     private val novelRepository: tachiyomi.domain.novel.repository.NovelRepository = uy.kohesive.injekt.Injekt.get(),
     private val novelChapterRepository: tachiyomi.domain.novel.repository.NovelChapterRepository = uy.kohesive.injekt.Injekt.get(),
 ) {
@@ -140,10 +174,12 @@ class ReaderLoaderViewModel(
     // Public book folders are `.epub`-only, so getBookDirectory can return a
     // folder the parser cannot read. Same resolution NovelLocalSource uses.
     val rootUrl: File? =
-        book.folder?.let { folder ->
-            LocalNovelFiles.ensureReadableDir(context, folder)
-                ?: BookStorage.getBookDirectory(context, folder)
-        }
+        explicitRootDir?.takeIf { it.isDirectory && BookStorage.hasImportedBookContent(it) }
+            ?: book.folder?.let { folder ->
+                LocalNovelFiles.ensureReadableDir(context, folder)
+                    ?: BookStorage.getBookDirectory(context, folder)
+            }
+            ?: explicitRootDir?.takeIf { it.isDirectory }
 
     init {
         loadBook(book, context)
@@ -167,7 +203,7 @@ class ReaderLoaderViewModel(
      * chapter rows (same list detail shows), content fills per chapter
      * through the loader. Local books keep the file parse.
      *
-     * Identity is the explicit novel id first — the transient [book]
+     * Identity is the explicit novel id first â€” the transient [book]
      * metadata can lose its source linkage (synthetic/sidecar builds) while
      * the caller still knows the row. URL lookup stays as fallback.
      */
@@ -202,7 +238,7 @@ class ReaderLoaderViewModel(
     }
 }
 
-// ─── Reader ───────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Reader â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class ReaderViewModel(
     val document: EpubBook,
@@ -211,8 +247,15 @@ class ReaderViewModel(
     private val scope: CoroutineScope,
     private val openNovelId: Long? = null,
     private val openChapterIndex: Int? = null,
+    private val openVolumeChapterId: Long? = null,
     private val incognitoMode: Boolean = Injekt.get<eu.kanade.domain.source.interactor.GetIncognitoState>().await(null),
 ) {
+    /**
+     * When reading a local EPUB volume (1 `.epub` = 1 `novel_chapters` row),
+     * progress, spine resume index, total character count, and history all
+     * target this single volume row instead of indexing by spine index.
+     */
+    private var resolvedVolumeChapterId: Long? = openVolumeChapterId
     var index by mutableIntStateOf(0)
     var currentProgress by mutableDoubleStateOf(0.0)
 
@@ -243,6 +286,13 @@ class ReaderViewModel(
     var hideFurigana by mutableStateOf(false)
     var layoutAdvanced by mutableStateOf(false)
     var tapZonePercent by mutableIntStateOf(20)
+    var tapHudZone by mutableStateOf(chimahon.novel.data.NovelTapHudZone.EDGES)
+    var invertTapZones by mutableStateOf(false)
+    var showPageNumber by mutableStateOf(true)
+    var progressFormat by mutableStateOf(chimahon.novel.data.NovelProgressFormat.PAGES)
+    var showProgressPercentage by mutableStateOf(false)
+    var showProgressSpeed by mutableStateOf(false)
+    var showProgressTimeLeft by mutableStateOf(false)
     var keepScreenOn by mutableStateOf(false)
     var systemLightSepia by mutableStateOf(false)
     var einkRefreshOnPageTurn by mutableStateOf(false)
@@ -279,6 +329,7 @@ class ReaderViewModel(
     // In-flight transition fill. Dismissing the overlay cancels it so a bailed
     // turn can never yank the chapter forward after the user left.
     private var transitionEnsureJob: Job? = null
+    private var prefetchJob: Job? = null
 
     // Tracks statistics for current reading session
     var totalExploredCharCount by mutableIntStateOf(0)
@@ -303,6 +354,7 @@ class ReaderViewModel(
     private var bookmarkLastModified: Long = 0L
 
     lateinit var statisticsTracker: ReaderStatisticsTracker
+    private var needsInitialCharBaseline = false
     private var trackingLocked = false
     private var appBackgrounded = false
 
@@ -313,17 +365,135 @@ class ReaderViewModel(
     private val ttuStatsRepository: tachiyomi.domain.novel.repository.NovelReadingStatsRepository? by lazy {
         runCatching { Injekt.get<tachiyomi.domain.novel.repository.NovelReadingStatsRepository>() }.getOrNull()
     }
+    private val highlightRepository: tachiyomi.domain.novel.repository.NovelHighlightRepository? by lazy {
+        runCatching { Injekt.get<tachiyomi.domain.novel.repository.NovelHighlightRepository>() }.getOrNull()
+    }
+
+    /** Saved highlights for this book (DB-backed; sidecar fallback when unregistered). */
+    var highlights by mutableStateOf<List<tachiyomi.domain.novel.model.NovelHighlight>>(emptyList())
+        private set
+
+    data class SearchHit(val spine: Int, val offset: Int, val snippet: String)
+
+    var searchResults by mutableStateOf<List<SearchHit>>(emptyList())
+        private set
+    var isSearching by mutableStateOf(false)
+        private set
+    var lastSearchQuery by mutableStateOf("")
+        private set
+
+    // Search runs against a VM-owned native book handle so it also works
+    // while an image-only chapter is showing (no reader session then).
+    private var searchBookHandle = 0L
+    private val searchHandleLock = Any()
+    private var searchJob: Job? = null
+    @Volatile private var searchToken = 0
+
+    fun searchInBook(query: String) {
+        val q = query.trim()
+        lastSearchQuery = query
+        searchJob?.cancel()
+        if (q.isEmpty()) {
+            searchToken++
+            isSearching = false
+            searchResults = emptyList()
+            return
+        }
+        val token = ++searchToken
+        isSearching = true
+        searchJob = scope.launch(Dispatchers.IO) {
+            delay(180)
+            if (token != searchToken) return@launch
+            val hits = runCatching { searchNative(q) }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) {
+                if (token == searchToken) {
+                    searchResults = hits
+                    isSearching = false
+                }
+            }
+        }
+    }
+
+    private fun searchNative(query: String): List<SearchHit> {
+        synchronized(searchHandleLock) {
+            if (searchBookHandle == 0L) {
+                val spineHrefs = Array(document.linearSpineItems.size) { i ->
+                    document.getChapterHref(i).orEmpty()
+                }
+                val baseDir = (document.extractedDir ?: rootUrl).absolutePath
+                searchBookHandle = try {
+                    if (document.zipPath.isNotBlank()) {
+                        NativeEpub.openBook(document.zipPath)
+                    } else {
+                        NativeEpub.openExternal(
+                            baseDir,
+                            document.title.orEmpty(),
+                            document.author.orEmpty(),
+                            document.contentDirectory,
+                            spineHrefs,
+                        ).also { h ->
+                            if (h != 0L) {
+                                // Seed virtual/web-source chapter XHTML overrides so search works on them too.
+                                for ((spine, html) in document.contentOverride) {
+                                    runCatching { NativeEpub.setChapterOverride(h, spine, html) }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    0L
+                }
+            }
+            val handle = searchBookHandle
+            if (handle == 0L) return emptyList()
+            val arr = org.json.JSONArray(NativeEpub.search(handle, query, 100))
+            return List(arr.length()) { i ->
+                val o = arr.optJSONObject(i) ?: org.json.JSONObject()
+                SearchHit(
+                    spine = o.optInt("spine", -1),
+                    offset = o.optInt("offset", 0),
+                    snippet = o.optString("snippet", ""),
+                )
+            }
+        }
+    }
+
+    private fun closeSearchHandleAsync() {
+        searchJob?.cancel()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            synchronized(searchHandleLock) {
+                if (searchBookHandle != 0L) {
+                    runCatching { NativeEpub.closeBook(searchBookHandle) }
+                    searchBookHandle = 0L
+                }
+            }
+        }
+    }
+
+    fun jumpToSearchHit(spine: Int, offset: Int) {
+        if (spine != index) {
+            scope.launch(Dispatchers.IO) {
+                val progress = currentProgressForChapter(spine)
+                withContext(Dispatchers.Main) {
+                    loadChapter(spine, progress)
+                    bridge.send(ReaderCommand.JumpToOffset(spine, offset))
+                }
+            }
+        } else {
+            bridge.send(ReaderCommand.JumpToOffset(spine, offset))
+        }
+    }
     private var ttuSyncExportJob: Job? = null
     var isSyncing by mutableStateOf(false)
         private set
     var inactiveSinceMillis: Long? = null
     /**
      * When the current chapter visit began. History is written once per
-     * visit with the measured stay — never per progress tick.
+     * visit with the measured stay â€” never per progress tick.
      */
     private var chapterSessionStartMs: Long = 0L
 
-    val bridge = WebViewBridge()
+    val bridge = ReaderBridge()
     val chapterCount = document.spine().items.size
 
     /** DB identity for this book (null when unregistered); resolved once at open. */
@@ -411,7 +581,7 @@ class ReaderViewModel(
                     true
                 }
             // Per-novel direction: stored per-novel value wins; first
-            // open with a known language infers (ja → vertical, else
+            // open with a known language infers (ja â†’ vertical, else
             // horizontal) and stores it; unknown language keeps the global
             // pref.
             novelDirectionKey = openNovel?.let { novel ->
@@ -436,7 +606,25 @@ class ReaderViewModel(
             val dbChapters = openNovel?.let { novel ->
                 runCatching { novelRepos?.second?.getChaptersByNovelId(novel.id)?.sortedBy { it.chapterNumber } }.getOrNull()
             }.orEmpty()
-            if (openChapterIndex != null && dbChapters.isNotEmpty()) {
+            val volumeRow = when {
+                openVolumeChapterId != null -> dbChapters.firstOrNull { it.id == openVolumeChapterId }
+                    ?: runCatching { novelRepos?.second?.getChapterById(openVolumeChapterId) }.getOrNull()
+                openNovel?.isLocal == true && dbChapters.any { chimahon.novel.source.NovelLocalSource.isVolumeChapterUrl(it.url) } -> {
+                    val latestHistoryId = openNovel?.id?.let { id ->
+                        runCatching { novelRepos?.third?.getLatestHistoryByNovelId(id)?.chapterId }.getOrNull()
+                    }
+                    dbChapters.firstOrNull { it.id == latestHistoryId } ?: dbChapters.firstOrNull()
+                }
+                else -> null
+            }
+            if (volumeRow != null) {
+                resolvedVolumeChapterId = volumeRow.id
+                val volHistory = runCatching { novelRepos?.third?.getHistoryByChapterId(volumeRow.id) }.getOrNull()
+                index = volumeRow.spineIndex.coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
+                currentProgress = volumeRow.progress.coerceIn(0.0, 1.0)
+                totalExploredCharCount = volumeRow.lastPageRead.toInt()
+                bookmarkLastModified = volHistory?.lastRead ?: 0L
+            } else if (openChapterIndex != null && dbChapters.isNotEmpty()) {
                 // Explicit open target (detail/history tap): DB position,
                 // manga `last_page_read` parity — never a sidecar round-trip.
                 index = openChapterIndex.coerceIn(0, dbChapters.size - 1)
@@ -460,6 +648,27 @@ class ReaderViewModel(
         lastSavedChapterIndex = index
         lastSavedProgress = currentProgress
         lastSavedCharacterCount = totalExploredCharCount
+        needsInitialCharBaseline = openChapterIndex != null ||
+            (totalExploredCharCount == 0 && (index > 0 || currentProgress > 0.0))
+
+        // Highlights (DB row id when registered; sidecar otherwise).
+        scope.launch(Dispatchers.IO) {
+            val novelId = openNovel?.id
+            val repo = highlightRepository
+            if (novelId != null && repo != null) {
+                val loaded = runCatching { repo.getByNovelId(novelId) }.getOrNull().orEmpty()
+                highlights = loaded
+                bridge.send(ReaderCommand.SetHighlights(loaded))
+                repo.subscribeByNovelId(novelId).collect { list ->
+                    highlights = list
+                    bridge.send(ReaderCommand.SetHighlights(list))
+                }
+            } else {
+                val loaded = runCatching { BookStorage.loadHighlights(rootUrl) }.getOrNull().orEmpty()
+                highlights = loaded
+                bridge.send(ReaderCommand.SetHighlights(loaded))
+            }
+        }
 
         val stats = runBlocking(Dispatchers.IO) { loadPersistedStatistics() }
         if (stats != null) {
@@ -528,6 +737,29 @@ class ReaderViewModel(
                     runningTotal += document.getChapterCharacters(i)
                 }
                 accumulatedCharCounts[document.linearSpineItems.size] = runningTotal
+                val volChapterId = resolvedVolumeChapterId
+                if (runningTotal > 0 && volChapterId != null) {
+                    runCatching {
+                        val repo = novelRepos?.second
+                        val current = repo?.getChapterById(volChapterId)
+                        if (current != null && current.totalCharacters != runningTotal.toLong()) {
+                            repo.update(
+                                NovelChapterUpdate(
+                                    id = volChapterId,
+                                    totalCharacters = runningTotal.toLong(),
+                                ),
+                            )
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    if (needsInitialCharBaseline) {
+                        val resolved = calculateExploredCharCount(currentProgress)
+                        totalExploredCharCount = resolved
+                        statisticsTracker.syncBaseline(resolved)
+                        needsInitialCharBaseline = false
+                    }
+                }
             }
         }
 
@@ -588,6 +820,27 @@ class ReaderViewModel(
         }
         scope.launch {
             settings.chapterTapZones.collect { tapZonePercent = it }
+        }
+        scope.launch {
+            settings.tapHudZone.collect { tapHudZone = it }
+        }
+        scope.launch {
+            settings.invertTapZones.collect { invertTapZones = it }
+        }
+        scope.launch {
+            settings.showPageNumber.collect { showPageNumber = it }
+        }
+        scope.launch {
+            settings.progressFormat.collect { progressFormat = it }
+        }
+        scope.launch {
+            settings.showProgressPercentage.collect { showProgressPercentage = it }
+        }
+        scope.launch {
+            settings.showProgressSpeed.collect { showProgressSpeed = it }
+        }
+        scope.launch {
+            settings.showProgressTimeLeft.collect { showProgressTimeLeft = it }
         }
         scope.launch {
             settings.justifyText.collect { justifyText = it }
@@ -657,6 +910,13 @@ class ReaderViewModel(
     fun updateParagraphSpacing(value: Double) = scope.launch { settings.setParagraphSpacing(value) }
     fun updateLayoutAdvanced(value: Boolean) = scope.launch { settings.setLayoutAdvanced(value) }
     fun updateTapZonePercent(value: Int) = scope.launch { settings.setChapterTapZones(value) }
+    fun updateTapHudZone(value: chimahon.novel.data.NovelTapHudZone) = scope.launch { settings.setTapHudZone(value) }
+    fun updateInvertTapZones(value: Boolean) = scope.launch { settings.setInvertTapZones(value) }
+    fun updateShowPageNumber(value: Boolean) = scope.launch { settings.setShowPageNumber(value) }
+    fun updateProgressFormat(value: chimahon.novel.data.NovelProgressFormat) = scope.launch { settings.setProgressFormat(value) }
+    fun updateShowProgressPercentage(value: Boolean) = scope.launch { settings.setShowProgressPercentage(value) }
+    fun updateShowProgressSpeed(value: Boolean) = scope.launch { settings.setShowProgressSpeed(value) }
+    fun updateShowProgressTimeLeft(value: Boolean) = scope.launch { settings.setShowProgressTimeLeft(value) }
     fun updateKeepScreenOn(value: Boolean) = scope.launch { settings.setKeepScreenOn(value) }
     fun updateSystemLightSepia(value: Boolean) = scope.launch { settings.setSystemLightSepia(value) }
     fun updateEinkRefreshOnPageTurn(value: Boolean) = scope.launch { settings.setEinkRefreshOnPageTurn(value) }
@@ -724,6 +984,8 @@ class ReaderViewModel(
             hideFurigana = hideFurigana,
             layoutAdvanced = layoutAdvanced,
             tapZonePercent = tapZonePercent,
+            tapHudZone = tapHudZone,
+            invertTapZones = invertTapZones,
             continuousMode = continuousMode,
         )
     }
@@ -734,25 +996,76 @@ class ReaderViewModel(
 
     fun getChapterTitle(chapterIndex: Int): String? {
         val href = document.getChapterHref(chapterIndex) ?: return null
-        // Try TOC lookup first
-        val tocLabel = findTocLabel(document.tableOfContents, href)
+        // Exact normalized path / spine match first so p-1.xhtml never matches p-10.xhtml.
+        val tocLabel = findTocLabel(document.tableOfContents, href, chapterIndex)
         if (tocLabel != null) return tocLabel
         // Fallback to file name without path
         return href.substringAfterLast("/").substringBefore(".")
     }
 
-    private fun findTocLabel(toc: List<chimahon.novel.data.epub.TocEntry>, href: String): String? {
-        val fileName = href.substringAfterLast("/")
-        for (entry in toc) {
-            val entryHref = entry.href ?: continue
-            // Check if the href ends with the same file name
-            if (entryHref.endsWith(fileName) || entryHref.contains(fileName.substringBefore("."))) {
-                return entry.label
+    private fun normalizeSpinePath(raw: String): String {
+        val withoutFragment = raw.substringBefore('#').substringBefore('?').removePrefix("file://")
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(withoutFragment.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(withoutFragment).replace('\\', '/')
+        val stack = ArrayDeque<String>()
+        for (seg in decoded.split('/')) {
+            when {
+                seg.isEmpty() || seg == "." -> Unit
+                seg == ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                else -> stack.addLast(seg)
             }
-            val found = findTocLabel(entry.children, href)
-            if (found != null) return found
         }
-        return null
+        return stack.joinToString("/")
+    }
+
+    private fun normalizeHref(raw: String): String = normalizeSpinePath(raw)
+
+    private fun findTocLabel(
+        toc: List<chimahon.novel.data.epub.TocEntry>,
+        href: String,
+        chapterIndex: Int,
+    ): String? {
+        val targetPath = normalizeHref(href)
+        val targetFile = targetPath.substringAfterLast('/')
+        var fileMatch: String? = null
+        var spineMatch: String? = null
+        var bestPrecedingSpine = -1
+        var bestPrecedingLabel: String? = null
+
+        fun scan(entries: List<chimahon.novel.data.epub.TocEntry>): String? {
+            for (entry in entries) {
+                val entryHref = entry.href
+                if (entryHref != null) {
+                    val entryPath = normalizeHref(entryHref)
+                    if (entryPath.equals(targetPath, ignoreCase = true) ||
+                        targetPath.endsWith("/$entryPath", ignoreCase = true) ||
+                        entryPath.endsWith("/$targetPath", ignoreCase = true)
+                    ) {
+                        return entry.label
+                    }
+                    if (fileMatch == null && entryPath.substringAfterLast('/').equals(targetFile, ignoreCase = true)) {
+                        fileMatch = entry.label
+                    }
+                    val entrySpine = getSpineIndexForHref(entryHref)
+                    if (entrySpine != null) {
+                        if (spineMatch == null && entrySpine == chapterIndex) {
+                            spineMatch = entry.label
+                        }
+                        if (entrySpine <= chapterIndex && entrySpine >= bestPrecedingSpine) {
+                            bestPrecedingSpine = entrySpine
+                            bestPrecedingLabel = entry.label
+                        }
+                    }
+                }
+                scan(entry.children)?.let { return it }
+            }
+            return null
+        }
+
+        // Fall back to the nearest preceding TOC entry for multi-file chapters
+        // (e.g. p-003.xhtml belonging to a chapter whose TOC entry starts at p-001.xhtml).
+        return scan(toc) ?: fileMatch ?: spineMatch ?: bestPrecedingLabel
     }
 
     fun getFlattenedToc(): List<chimahon.novel.data.epub.TocEntry> {
@@ -770,23 +1083,31 @@ class ReaderViewModel(
     }
 
     fun getSpineIndexForHref(href: String): Int? {
-        val decodedHref = java.net.URLDecoder.decode(href.substringBefore('#').substringBefore('?'), "UTF-8")
-        val fileName = decodedHref.substringAfterLast("/")
+        val target = normalizeSpinePath(href)
+        if (target.isEmpty()) return null
+        val targetFile = target.substringAfterLast('/')
+        var suffixMatch: Int? = null
+        var basenameMatch: Int? = null
 
         for (i in 0 until document.linearSpineItems.size) {
-            val chapterHref = document.getChapterHref(i) ?: continue
-            val chapterFileName = chapterHref.substringAfterLast("/")
-
-            if (chapterHref.endsWith(decodedHref) || chapterFileName == fileName) {
-                return i
+            val rawChapter = document.getChapterHref(i) ?: continue
+            val chapterPath = normalizeSpinePath(rawChapter)
+            if (chapterPath == target) return i
+            if (suffixMatch == null &&
+                (chapterPath.endsWith("/$target") || target.endsWith("/$chapterPath"))
+            ) {
+                suffixMatch = i
+            }
+            if (basenameMatch == null && chapterPath.substringAfterLast('/') == targetFile) {
+                basenameMatch = i
             }
         }
-        return null
+        return suffixMatch ?: basenameMatch
     }
 
     fun saveBookmark(progress: Double, updateTracker: Boolean = true, force: Boolean = false) {
         // Unclamped/NaN fractions (JS edge cases) must never reach the sidecar,
-        // stats, or DB — the writer side already guards, this guards the reader.
+        // stats, or DB â€” the writer side already guards, this guards the reader.
         if (!progress.isFinite()) return
         val safeProgress = progress.coerceIn(0.0, 1.0)
         currentProgress = safeProgress
@@ -799,6 +1120,7 @@ class ReaderViewModel(
     }
 
     fun flushReaderState() {
+        closeSearchHandleAsync()
         if (incognitoMode) return
         if (progressChangedInSession) {
             persistBookmark(currentProgress, force = true)
@@ -807,7 +1129,7 @@ class ReaderViewModel(
             statisticsTracker.update(totalExploredCharCount)
         }
         // Leaving (background/dispose/close): close the chapter visit like a
-        // turn — synchronously. On dispose the composition scope is already
+        // turn â€” synchronously. On dispose the composition scope is already
         // dying, so the fire-and-forget launches used mid-session would die
         // with it; a session with no chapter turn would otherwise save
         // nothing (no history row at all).
@@ -930,7 +1252,7 @@ class ReaderViewModel(
         }
     }
 
-    /** Chapter content (downloads/cache/network); null standalone → files. */
+    /** Chapter content (downloads/cache/network); null standalone â†’ files. */
     private val chapterLoader by lazy {
         runCatching { Injekt.get<NovelChapterLoader>() }.getOrNull()
     }
@@ -978,6 +1300,31 @@ class ReaderViewModel(
     private suspend fun persistChapterRow(chapterIndex: Int, progress: Double, characterCount: Int) {
         if (incognitoMode) return
         val repos = novelRepos ?: return
+        val volChapterId = resolvedVolumeChapterId
+        if (volChapterId != null) {
+            val chapter = repos.second.getChapterById(volChapterId) ?: return
+            val safeProgress = if (progress.isFinite()) progress.coerceIn(0.0, 1.0) else chapter.progress
+            val isLastSpine = chapterIndex >= (chapterCount - 1).coerceAtLeast(0)
+            val markRead = isLastSpine && safeProgress.isNovelReadComplete() && !chapter.read
+            val newCharCount = max(characterCount.toLong(), chapter.lastPageRead)
+            val bookChars = totalCharacters.toLong().takeIf { it > 0L }
+            val charsChanged = bookChars != null && bookChars != chapter.totalCharacters
+            if (markRead || newCharCount != chapter.lastPageRead || safeProgress != chapter.progress ||
+                chapterIndex != chapter.spineIndex || charsChanged
+            ) {
+                repos.second.update(
+                    NovelChapterUpdate(
+                        id = chapter.id,
+                        read = if (markRead) true else null,
+                        lastPageRead = newCharCount,
+                        progress = safeProgress,
+                        spineIndex = chapterIndex,
+                        totalCharacters = if (charsChanged) bookChars else null,
+                    ),
+                )
+            }
+            return
+        }
         val chapterId = resolveOwnNovelChapters()?.second?.getOrNull(chapterIndex) ?: return
         if (progress.isNovelReadComplete() || characterCount > 0) {
             val chapter = repos.second.getChapterById(chapterId) ?: return
@@ -1001,7 +1348,9 @@ class ReaderViewModel(
     private suspend fun persistHistoryVisit(chapterIndex: Int, durationMs: Long) {
         if (incognitoMode) return
         val repos = novelRepos ?: return
-        val chapterId = resolveOwnNovelChapters()?.second?.getOrNull(chapterIndex) ?: return
+        val chapterId = resolvedVolumeChapterId
+            ?: resolveOwnNovelChapters()?.second?.getOrNull(chapterIndex)
+            ?: return
         repos.third.upsertHistory(
             chapterId = chapterId,
             lastRead = System.currentTimeMillis(),
@@ -1030,7 +1379,7 @@ class ReaderViewModel(
     /**
      * User-initiated turn past a chapter edge (swipe, tap zone, keys). Shows
      * the between-chapters transition instead of jumping silently, unless
-     * the shared pref is off — then it navigates directly. Local books always
+     * the shared pref is off â€” then it navigates directly. Local books always
      * navigate directly (content is on disk; no overlay). Programmatic callers
      * (TTS, chapter list, links) keep using next/previous/jump directly.
      */
@@ -1049,6 +1398,12 @@ class ReaderViewModel(
             return if (direction == NovelTurnDirection.NEXT) nextChapter() else previousChapter()
         }
         chapterTransition = NovelChapterTransition(index, target, direction)
+        if (!isChapterContentCached(target)) {
+            val loader = chapterLoader
+            if (loader != null) {
+                scope.launch(Dispatchers.IO) { runCatching { loader.loadChapterHtml(rootUrl.name, target, openNovel?.id) } }
+            }
+        }
         return false
     }
 
@@ -1083,17 +1438,30 @@ class ReaderViewModel(
         return true
     }
 
+    private var chapterJumpToken = 0
+
     fun jumpToChapter(spineIndex: Int, fragment: String? = null) {
         chapterTransition = null
+        val token = ++chapterJumpToken
         if (spineIndex == index) {
-            loadChapter(spineIndex, 0.0, fragment)
+            if (!fragment.isNullOrEmpty()) {
+                bridge.send(ReaderCommand.JumpToFragment(fragment))
+            } else {
+                bridge.send(ReaderCommand.SeekPage(0))
+            }
             return
         }
         // Jumping away (list, links) is not finishing: same rule as above.
         saveBookmark(currentProgress)
+        if (!fragment.isNullOrEmpty()) {
+            loadChapter(spineIndex, 0.0, fragment)
+            return
+        }
         // Manga `requestedPage` parity: land on the stored position, not zero.
         scope.launch {
-            loadChapter(spineIndex, storedProgressFor(spineIndex), fragment)
+            val stored = storedProgressFor(spineIndex)
+            if (token != chapterJumpToken) return@launch
+            loadChapter(spineIndex, stored, fragment)
         }
     }
 
@@ -1110,44 +1478,98 @@ class ReaderViewModel(
 
     /**
      * Resolves a raw `file://` URL (possibly carrying a #fragment) that came from an in-page
-     * link click inside the WebView, finds the matching spine index, saves the current progress
+     * link tap in the reader, finds the matching spine index, saves the current progress
      * bookmark, and then delegates to [jumpToChapter].
      *
      * If the URL cannot be matched to any spine item (e.g. external http link) the call is
-     * silently ignored – the WebView already blocked the navigation via shouldOverrideUrlLoading.
+     * silently ignored: the reader only forwards in-book targets.
      */
     fun jumpToUrl(url: String) {
-        val fragment = url.substringAfter("#", missingDelimiterValue = "")
-        val targetPath = url.substringBefore("#")
+        val raw = url.trim()
+        if (raw.isEmpty()) return
+        // Ignore external web/mailto links.
+        if (raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true) ||
+            raw.startsWith("mailto:", ignoreCase = true)
+        ) return
+        val fragment = runCatching {
+            java.net.URLDecoder.decode(raw.substringAfter("#", missingDelimiterValue = ""), "UTF-8")
+        }.getOrDefault(raw.substringAfter("#", missingDelimiterValue = ""))
+        val rawPath = runCatching {
+            java.net.URLDecoder.decode(raw.substringBefore("#"), "UTF-8")
+        }.getOrDefault(raw.substringBefore("#"))
             .removePrefix("file://")
             .replace("\\", "/")
+
+        // Same-chapter fragment link (e.g. "#fn1").
+        if (rawPath.isEmpty()) {
+            if (fragment.isNotEmpty()) {
+                bridge.send(ReaderCommand.JumpToFragment(fragment))
+            }
+            return
+        }
+
+        // Resolve relative hrefs (e.g. "p-002.xhtml" or "../xhtml/p-002.xhtml")
+        // against the current chapter's href, normalizing "." and "..".
+        val normalizedTarget = if (rawPath.startsWith("/")) {
+            rawPath
+        } else {
+            val baseHref = currentChapterUrl().replace("\\", "/")
+            val baseDir = baseHref.substringBeforeLast("/", "")
+            val combined = if (baseDir.isEmpty()) rawPath else "$baseDir/$rawPath"
+            val stack = ArrayDeque<String>()
+            for (seg in combined.split('/')) {
+                when {
+                    seg.isEmpty() || seg == "." -> Unit
+                    seg == ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                    else -> stack.addLast(seg)
+                }
+            }
+            stack.joinToString("/")
+        }
 
         val spineCount = document.linearSpineItems.size
         for (i in 0 until spineCount) {
             val chapterPath = document.chapterAbsolutePath(i.toUInt())
                 ?.replace("\\", "/")
-            val href = document.getChapterHref(i)
-            if ((chapterPath != null && chapterPath == targetPath) ||
-                (href != null && (targetPath == href || targetPath.endsWith("/$href")))
-            ) {
-                // Save progress before jumping so stats are consistent
-                saveBookmark(currentProgress)
-                jumpToChapter(i, fragment.ifEmpty { null })
+            val href = document.getChapterHref(i)?.replace("\\", "/")
+            val matched = (chapterPath != null && (chapterPath == rawPath || chapterPath.endsWith("/$normalizedTarget"))) ||
+                (href != null && (normalizedTarget == href || rawPath == href || rawPath.endsWith("/$href") || href.endsWith("/$normalizedTarget")))
+            if (matched) {
+                if (i == index) {
+                    if (fragment.isNotEmpty()) {
+                        bridge.send(ReaderCommand.JumpToFragment(fragment))
+                    }
+                } else {
+                    saveBookmark(currentProgress)
+                    jumpToChapter(i, fragment.ifEmpty { null })
+                }
                 return
             }
         }
-        android.util.Log.w("ReaderViewModel", "jumpToUrl: no spine match for $url")
+        android.util.Log.w("ReaderViewModel", "jumpToUrl: no spine match for $url (resolved=$normalizedTarget)")
     }
 
     /**
      * Manga `last_page_read` parity: no sidecar (wiped cache, fresh restore)
-     * → resume from the DB chapter row and heal the sidecar, instead of
+     * â†’ resume from the DB chapter row and heal the sidecar, instead of
      * restarting at chapter 0. Standalone books have no rows: null. Local
      * homes resolve like source rows. Runs inside init's IO block.
      */
     private suspend fun dbResumeBookmark(): Bookmark? {
-        val (novelId, chapterIds) = runCatching { resolveOwnNovelChapters() }.getOrNull() ?: return null
         val repos = novelRepos ?: return null
+        val volChapterId = resolvedVolumeChapterId
+        if (volChapterId != null) {
+            val chapter = runCatching { repos.second.getChapterById(volChapterId) }.getOrNull() ?: return null
+            val history = runCatching { repos.third.getHistoryByChapterId(volChapterId) }.getOrNull()
+            return Bookmark(
+                chapterIndex = chapter.spineIndex,
+                progress = chapter.progress.coerceIn(0.0, 1.0),
+                characterCount = chapter.lastPageRead.toInt(),
+                lastModified = history?.lastRead,
+            )
+        }
+        val (novelId, chapterIds) = runCatching { resolveOwnNovelChapters() }.getOrNull() ?: return null
         val history = runCatching { repos.third.getLatestHistoryByNovelId(novelId) }.getOrNull() ?: return null
         val chapters = runCatching { repos.second.getChaptersByNovelId(novelId) }
             .getOrNull()?.sortedBy { it.chapterNumber } ?: return null
@@ -1214,6 +1636,7 @@ class ReaderViewModel(
                 try {
                     sendChapter(loadChapterContent(index))
                     chapterSessionStartMs = System.currentTimeMillis()
+                    prefetchAround(index)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     chapterTransition = NovelChapterTransition(index, index, NovelTurnDirection.NEXT, error = "Couldn't load chapter")
@@ -1228,6 +1651,7 @@ class ReaderViewModel(
                 chapterTransition = null
                 chapterSessionStartMs = System.currentTimeMillis()
                 sendChapter(html)
+                prefetchAround(index)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 chapterTransition = NovelChapterTransition(index, index, NovelTurnDirection.NEXT, error = "Couldn't load chapter")
@@ -1275,13 +1699,15 @@ class ReaderViewModel(
         val fileUrl = chapterFileUrl(index) ?: throw IllegalStateException("Couldn't load chapter")
         val chapterTitle = getCurrentChapterTitle()
         bridge.updateState(fileUrl, currentProgress, chapterTitle)
-        bridge.send(WebViewCommand.LoadChapterHtml(fileUrl, sanitizeReaderHtml(html), currentProgress))
+        bridge.send(ReaderCommand.LoadChapterHtml(fileUrl, sanitizeReaderHtml(html), currentProgress))
     }
 
     private fun prefetchAround(center: Int) {
+        if (isLocalBook) return
         val loader = chapterLoader ?: return
-        scope.launch(Dispatchers.IO) {
-            listOf(center - 1, center + 1)
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            listOf(center + 1, center + 2, center - 1)
                 .filter { it in 0 until chapterCount }
                 .forEach { runCatching { loader.loadChapterHtml(rootUrl.name, it, openNovel?.id) } }
         }
@@ -1290,7 +1716,7 @@ class ReaderViewModel(
     private fun loadChapter(newIndex: Int, progress: Double, fragment: String? = null) {
         // Flush any accumulated session delta to persistent statistics BEFORE we
         // change the index. persistBookmark() calls calculateExploredCharCount()
-        // which uses the current index — if we change it first the delta is lost.
+        // which uses the current index â€” if we change it first the delta is lost.
         persistBookmark(currentProgress)
         if (!trackingLocked && !appBackgrounded) {
             statisticsTracker.update(totalExploredCharCount)
@@ -1333,7 +1759,7 @@ class ReaderViewModel(
                 chapterTransition = null
                 sendChapter(html)
                 if (!fragment.isNullOrEmpty()) {
-                    bridge.send(WebViewCommand.JumpToFragment(fragment))
+                    bridge.send(ReaderCommand.JumpToFragment(fragment))
                 }
                 prefetchAround(newIndex)
             } catch (e: Exception) {
@@ -1360,6 +1786,90 @@ class ReaderViewModel(
         return count
     }
 
+    fun addHighlight(spine: Int, begin: Int, end: Int, text: String, color: Int = 0xFFFFC107.toInt()) {
+        if (incognitoMode || end <= begin || text.isBlank()) return
+        val now = System.currentTimeMillis()
+        val chapterHref = document.getChapterHref(spine) ?: currentChapterUrl()
+        val entry = tachiyomi.domain.novel.model.NovelHighlight(
+            id = 0L,
+            novelId = openNovel?.id ?: -1L,
+            chapterUrl = chapterHref,
+            spine = spine,
+            begin = begin,
+            end = end,
+            text = text,
+            color = color,
+            createdAt = now,
+            updatedAt = now,
+            version = 0L,
+            deleted = false,
+        )
+        scope.launch(Dispatchers.IO) {
+            val novelId = openNovel?.id
+            val repo = highlightRepository
+            if (novelId != null && repo != null) {
+                runCatching {
+                    // Revive/update an existing (or soft-deleted) row with the
+                    // same identity key instead of creating duplicate sync rows.
+                    val existing = repo.getByNovelIdIncludingDeleted(novelId).firstOrNull {
+                        it.chapterUrl == chapterHref && it.spine == spine &&
+                            it.begin == begin && it.end == end && it.text == text
+                    }
+                    if (existing != null) {
+                        repo.update(existing.copy(color = color, updatedAt = now, deleted = false))
+                    } else {
+                        repo.insert(entry)
+                    }
+                }
+            } else {
+                val filtered = highlights.filterNot {
+                    it.chapterUrl == chapterHref && it.spine == spine &&
+                        it.begin == begin && it.end == end && it.text == text
+                }
+                highlights = filtered + entry.copy(id = -System.nanoTime())
+                runCatching { BookStorage.saveHighlights(highlights, rootUrl) }
+                bridge.send(ReaderCommand.SetHighlights(highlights))
+            }
+        }
+    }
+
+    fun deleteHighlight(id: Long) {
+        scope.launch(Dispatchers.IO) {
+            val repo = highlightRepository
+            if (openNovel != null && repo != null) {
+                runCatching { repo.softDelete(id) }
+            } else {
+                highlights = highlights.filter { it.id != id }
+                runCatching { BookStorage.saveHighlights(highlights, rootUrl) }
+                bridge.send(ReaderCommand.SetHighlights(highlights))
+            }
+        }
+    }
+
+    fun jumpToHighlight(highlight: tachiyomi.domain.novel.model.NovelHighlight) {
+        if (highlight.spine != index) {
+            scope.launch(Dispatchers.IO) {
+                val progress = currentProgressForChapter(highlight.spine)
+                withContext(Dispatchers.Main) {
+                    loadChapter(highlight.spine, progress)
+                    bridge.send(ReaderCommand.JumpToOffset(highlight.spine, highlight.begin))
+                }
+            }
+        } else {
+            bridge.send(ReaderCommand.JumpToOffset(highlight.spine, highlight.begin))
+        }
+    }
+
+    private fun currentChapterUrl(): String =
+        document.getChapterHref(index) ?: document.getChapterHref(0) ?: ""
+
+    private suspend fun currentProgressForChapter(spine: Int): Double {
+        val chapters = runCatching {
+            novelRepos?.second?.getChaptersByNovelId(openNovel?.id ?: -1L)
+        }.getOrNull()?.sortedBy { it.chapterNumber }.orEmpty()
+        return chapters.getOrNull(spine)?.progress?.coerceIn(0.0, 1.0) ?: 0.0
+    }
+
     private fun persistBookmark(progress: Double, force: Boolean = false) {
         // Image-only chapters have no scroll position (manga single-image
         // parity: viewed = complete): sub-complete ticks carry nothing to
@@ -1367,6 +1877,10 @@ class ReaderViewModel(
         if (isCurrentChapterImageOnly && progress < 1.0) return
         val characterCount = calculateExploredCharCount(progress)
         totalExploredCharCount = characterCount
+        if (needsInitialCharBaseline) {
+            statisticsTracker.syncBaseline(characterCount)
+            needsInitialCharBaseline = false
+        }
         if (incognitoMode) return
 
         val hasMoved = index != lastSavedChapterIndex ||
@@ -1402,7 +1916,7 @@ class ReaderViewModel(
         lastSavedCharacterCount = characterCount
 
         // Manga per-page `updateChapter`: mirror position + read flag into the
-        // chapter row (repos absent standalone → sidecar only).
+        // chapter row (repos absent standalone â†’ sidecar only).
         if (novelRepos != null && hasMoved) {
             val chapterIndex = index
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {

@@ -14,7 +14,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 public data class NativeDrawingInput(val raw: String, val css: String, val width: Int,
-    val identity: List<StructuredNode> = emptyList(), val cssIdentity: ParsedCss = ParsedCss.EMPTY)
+    val identity: List<StructuredNode> = emptyList(), val cssIdentity: ParsedCss = ParsedCss.EMPTY,
+    val definitionIndex: Int = 0, val dictionary: String = "")
 
 public data class NativeDrawingTiming(val inputMs: Double = 0.0, val measureMs: Double = 0.0,
     val finishMs: Double = 0.0, val transferMs: Double = 0.0, val releaseMs: Double = 0.0,
@@ -33,6 +34,11 @@ public class NativeCoreCompiler(
     private val planId: Long = 0L,
     private val workerId: Int = 0,
     private val fontFiles: List<Pair<String, Int>> = emptyList(),
+    private val language: String = "ja",
+    private val compactGlossary: Boolean = false,
+    private val openDetails: IntArray? = null,
+    private val defaultFontFamily: String = "sans-serif",
+    private val eInkMode: Boolean = false,
 ) : Closeable {
     private data class BatchContext(val handle: Long, val sourceSheets: IntArray)
     private var batch: BatchContext? = null
@@ -53,7 +59,8 @@ public class NativeCoreCompiler(
                 sheets.add(sheet)
             } else sourceSheets[i] = index
         }
-        val handle = DictionaryCore.openBatch(sheets.toTypedArray(), style.fontSize.value * density.fontScale, dark, expanded)
+        val handle = DictionaryCore.openBatch(sheets.toTypedArray(), style.fontSize.value * density.fontScale, dark,
+            expanded, compactGlossary, language, openDetails, defaultFontFamily, eInkMode)
         check(handle != 0L)
         return BatchContext(handle, sourceSheets).also { batch = it }
     }
@@ -74,9 +81,12 @@ public class NativeCoreCompiler(
         trace.checkpoint("configuration")
         val start = System.nanoTime()
         if (profilingId != 0L) DictionaryCore.profileBegin(profilingId * 1000 + workerId)
+        val defIndices = if (inputs.any { it.definitionIndex > 0 }) IntArray(inputs.size) { inputs[it].definitionIndex } else null
+        val dictNames = if (inputs.any { it.dictionary.isNotEmpty() }) Array(inputs.size) { inputs[it].dictionary } else null
         val handle = DictionaryCore.prepareDrawing(context.handle, inputs.map { it.raw }.toTypedArray(),
             Array(inputs.size) { nativeCardTape(inputs[it].identity) }, context.sourceSheets,
-            FloatArray(inputs.size) { inputs[it].width / density.density }, style.color.toArgb(), border.toArgb())
+            FloatArray(inputs.size) { inputs[it].width / density.density }, defIndices, dictNames,
+            style.color.toArgb(), border.toArgb())
         check(handle != 0L)
         val nativeTimings = DictionaryCore.drawingTimings(handle)
         trace.checkpoint("nativeInput")
@@ -100,6 +110,8 @@ public class NativeCoreCompiler(
             // Commands are only needed to place image nodes; hits, selection and copy text stay native.
             val commands = if (counts[8] == 0) null else copied(9, counts[5] * 64)
             val geometry = section(11)
+            val disclosureCount = counts.getOrElse(18) { 0 }
+            val disclosures = if (disclosureCount == 0) null else copied(21, disclosureCount * 28)
             val imageNodes = if (counts[8] == 0) emptyList() else {
                 val pool = ByteArray(counts[10]).also { section(12).get(it) }
                 val properties = section(13)
@@ -121,12 +133,15 @@ public class NativeCoreCompiler(
             val documents = inputs.mapIndexed { source, input ->
                 checkCancellation()
                 val at = source * 24
-                val height = ceil(geometry.getFloat(at + 4) * density.density).toInt().coerceAtLeast(1)
+                val rawHeight = geometry.getFloat(at + 4)
+                val height = if (rawHeight <= 0f) 0 else ceil(rawHeight * density.density).toInt().coerceAtLeast(1)
                 val first = geometry.getInt(at + 8)
                 val count = geometry.getInt(at + 12)
-                val surface = NativeCommandSurface(drawing, source, density.density, input.width, height)
                 val items = ArrayList<NativeGlossaryItem>()
-                items.add(surface)
+                if (height > 0) {
+                    val surface = NativeCommandSurface(drawing, source, density.density, input.width, height)
+                    items.add(surface)
+                }
                 if (commands != null) {
                     for (i in first until first + count) {
                         val c = i * 64
@@ -134,6 +149,20 @@ public class NativeCoreCompiler(
                             (commands.getFloat(c + 24) * density.density).roundToInt(), (commands.getFloat(c + 28) * density.density).roundToInt(),
                             (commands.getFloat(c + 32) * density.density).roundToInt().coerceAtLeast(1),
                             (commands.getFloat(c + 36) * density.density).roundToInt().coerceAtLeast(1), imageNodes[commands.getInt(c + 8)]))
+                    }
+                }
+                if (disclosures != null) {
+                    for (i in 0 until disclosureCount) {
+                        val at = i * 28
+                        if (disclosures.getInt(at) != source) continue
+                        items.add(NativeGlossaryDetails(
+                            x = (disclosures.getFloat(at + 12) * density.density).roundToInt(),
+                            y = (disclosures.getFloat(at + 16) * density.density).roundToInt(),
+                            width = (disclosures.getFloat(at + 20) * density.density).roundToInt().coerceAtLeast(1),
+                            height = (disclosures.getFloat(at + 24) * density.density).roundToInt().coerceAtLeast(1),
+                            index = disclosures.getInt(at + 4),
+                            open = disclosures.getInt(at + 8) != 0,
+                        ))
                     }
                 }
                 NativeGlossaryDocument(input.identity, input.cssIdentity, style, emptyList(), density, direction, resolver,

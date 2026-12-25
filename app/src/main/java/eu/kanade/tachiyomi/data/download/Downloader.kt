@@ -171,6 +171,7 @@ class Downloader(
 
         if (reason != null) {
             notifier.onWarning(reason)
+            DownloadJob.stop(context)
             return
         }
 

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.animedownload
 
 import android.content.Context
+import chimahon.player.DownloadedSubtitles
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.data.animedownload.model.AnimeDownload
@@ -181,6 +182,16 @@ class AnimeDownloadManager(
             episodeDirs.forEach { it.delete() }
             cache.removeEpisodes(filteredEpisodes, anime)
 
+            val remaining = animeDir?.listFiles().orEmpty()
+            if (
+                remaining.size == 1 &&
+                remaining[0].name == DownloadedSubtitles.DIRECTORY_NAME &&
+                remaining[0].isDirectory &&
+                remaining[0].listFiles().orEmpty().isEmpty()
+            ) {
+                remaining[0].delete()
+            }
+
             if (animeDir?.listFiles()?.isEmpty() == true) {
                 deleteAnime(anime, source, removeQueued = false)
             }
@@ -254,17 +265,17 @@ class AnimeDownloadManager(
 
     suspend fun renameEpisode(source: AnimeSource, anime: Anime, oldEpisode: Episode, newEpisode: Episode) {
         val oldNames = provider.getValidEpisodeDirNames(oldEpisode.name, oldEpisode.scanlator)
-        val animeDir = provider.getAnimeDir(anime.title, source)
+        val animeDir = provider.findAnimeDir(anime.title, source) ?: return
 
         val oldFolder = oldNames.asSequence()
             .mapNotNull { animeDir.findFile(it) }
-            .firstOrNull()
+            .firstOrNull() ?: return
 
         val newName = provider.getEpisodeDirName(newEpisode.name, newEpisode.scanlator)
 
-        if (oldFolder?.name == newName) return
+        if (oldFolder.name == newName) return
 
-        if (oldFolder?.renameTo(newName) == true) {
+        if (oldFolder.renameTo(newName)) {
             cache.removeEpisode(oldEpisode, anime)
             cache.addEpisode(newName, animeDir, anime)
         } else {

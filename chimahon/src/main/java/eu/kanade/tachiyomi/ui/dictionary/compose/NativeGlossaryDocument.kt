@@ -40,11 +40,28 @@ public data class NativeGlossaryDisclosure(
     override fun draw(canvas: Canvas, paint: Paint) = Unit
 }
 
+/** A clickable &lt;summary&gt; control. [index] is the document-order index of its &lt;details&gt;. */
+public data class NativeGlossaryDetails(
+    override val x: Int,
+    override val y: Int,
+    override val width: Int,
+    override val height: Int,
+    val index: Int,
+    val open: Boolean,
+    /** Card piece that owns this control; -1 for a standalone glossary document. */
+    val pieceIndex: Int = -1,
+) : NativeGlossaryItem {
+    override fun moved(dx: Int, dy: Int) = copy(x = x + dx, y = y + dy)
+    override fun draw(canvas: Canvas, paint: Paint) = Unit
+}
+
 public data class NativeGlossaryHit(val lookup: String? = null, val disclosure: StructuredNode.Element? = null,
+    val details: NativeGlossaryDetails? = null,
     val kanji: Boolean = false, val sentence: String? = null, val sentenceOffset: Int? = null,
-    val tapX: Float? = null, val tapY: Float? = null) {
+    val tapX: Float? = null, val tapY: Float? = null, val href: String? = null) {
     internal var surface: NativeCommandSurface? = null
     internal var textOffset: Int = 0
+    internal var pressBounds: android.graphics.RectF? = null
 }
 
 public class NativeGlossaryDocument(
@@ -65,6 +82,7 @@ public class NativeGlossaryDocument(
 ) {
     val images = items.filterIsInstance<NativeGlossaryImage>()
     val disclosures = items.filterIsInstance<NativeGlossaryDisclosure>()
+    val details = items.filterIsInstance<NativeGlossaryDetails>()
     val commandSurfaces: List<NativeGlossaryItem> = items.filterIsInstance<NativeCommandSurface>()
     val hasStaleFonts: Boolean get() = items.any { it is NativeCommandSurface && it.hasStaleFonts }
     val text: String by lazy {
@@ -76,10 +94,41 @@ public class NativeGlossaryDocument(
     fun hit(x: Float, y: Float): NativeGlossaryHit? {
         for (item in items.asReversed()) {
             if (x < item.x || y < item.y || x >= item.x + item.width || y >= item.y + item.height) continue
-            if (item is NativeGlossaryDisclosure) return NativeGlossaryHit(disclosure = item.source)
+            if (item is NativeGlossaryDetails) return NativeGlossaryHit(details = item).also {
+                it.pressBounds = android.graphics.RectF(item.x.toFloat(), item.y.toFloat(), (item.x + item.width).toFloat(), (item.y + item.height).toFloat())
+            }
+            if (item is NativeGlossaryDisclosure) return NativeGlossaryHit(disclosure = item.source).also {
+                it.pressBounds = android.graphics.RectF(item.x.toFloat(), item.y.toFloat(), (item.x + item.width).toFloat(), (item.y + item.height).toFloat())
+            }
             if (item is NativeCommandSurface) item.hitAt(x, y)?.let { return it }
         }
         return null
+    }
+
+    internal fun surfaceAt(x: Float, y: Float): NativeCommandSurface? {
+        for (item in items.asReversed()) {
+            if (item is NativeCommandSurface &&
+                x >= item.x && y >= item.y &&
+                x < item.x + item.width && y < item.y + item.height
+            ) {
+                return item
+            }
+        }
+        return null
+    }
+
+    public fun preRasterize(maxHeightPx: Int): Int {
+        var remaining = maxHeightPx
+        var rendered = 0
+        for (item in items) {
+            if (remaining <= 0) break
+            if (item is NativeCommandSurface) {
+                val h = item.preRasterize(remaining)
+                rendered += h
+                remaining -= h
+            }
+        }
+        return rendered
     }
 
     fun matches(nodes: List<StructuredNode>, css: ParsedCss, style: TextStyle, ancestors: List<CssAncestor>,

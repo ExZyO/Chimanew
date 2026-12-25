@@ -1,32 +1,66 @@
 package eu.kanade.tachiyomi.ui.dictionary
 
 import android.graphics.Bitmap
+import android.util.TypedValue
+import android.widget.TextView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import chimahon.ocr.OcrHitTester
 import chimahon.ocr.OcrNormalizedBounds
+import eu.kanade.tachiyomi.ui.dictionary.compose.launchProcessTextAction
+import eu.kanade.tachiyomi.ui.dictionary.compose.launchShareText
+import eu.kanade.tachiyomi.ui.dictionary.compose.queryProcessTextActions
 import eu.kanade.tachiyomi.ui.reader.viewer.OcrTextBlock
 import eu.kanade.tachiyomi.ui.reader.viewer.orderedLineIndices
 
@@ -35,6 +69,14 @@ data class OcrSelection(
     val lookupString: String,
     val sentence: String,
     val sentenceOffset: Int,
+    val anchorX: Float,
+    val anchorY: Float,
+    val anchorWidth: Float,
+    val anchorHeight: Float,
+)
+
+data class OcrSelectionPanelState(
+    val text: String,
     val anchorX: Float,
     val anchorY: Float,
     val anchorWidth: Float,
@@ -56,32 +98,56 @@ fun OcrBlockCanvas(
     onEmptyTap: () -> Unit,
     modifier: Modifier = Modifier,
     showBoxes: Boolean = true,
+    onBlockLongPressed: ((OcrTextBlock, Float, Float, Float, Float) -> Unit)? = null,
 ) {
     val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
     val currentOnBlockTapped by rememberUpdatedState(onBlockTapped)
     val currentOnEmptyTap by rememberUpdatedState(onEmptyTap)
+    val currentOnBlockLongPressed by rememberUpdatedState(onBlockLongPressed)
 
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(blocks, boxScaleX, boxScaleY) {
-                detectTapGestures { offset ->
+            .pointerInput(blocks, boxScaleX, boxScaleY, onBlockLongPressed != null) {
+                fun hitBlock(offset: Offset): OcrTextBlock? {
                     val x = offset.x / size.width
                     val y = offset.y / size.height
-                    val tapped = blocks.mapNotNull { block ->
+                    return blocks.mapNotNull { block ->
                         block.screenLookupLineHit(x, y, size.width.toFloat(), size.height.toFloat())
                             ?.let { block to it.distance }
                     }.minByOrNull { it.second }?.first ?: OcrHitTester.findBlock(blocks, x, y, boxScaleX, boxScaleY) {
                         OcrNormalizedBounds(it.xmin, it.ymin, it.xmax, it.ymax)
                     }
-                    if (tapped == null) {
-                        currentOnEmptyTap()
-                    } else {
-                        val tapX = (offset.x / size.width).coerceIn(0f, 1f)
-                        val tapY = (offset.y / size.height).coerceIn(0f, 1f)
-                        currentOnBlockTapped(tapped, tapX, tapY)
-                    }
                 }
+
+                detectTapGestures(
+                    onLongPress = if (onBlockLongPressed != null) {
+                        { offset ->
+                            val tapped = hitBlock(offset)
+                            if (tapped != null) {
+                                currentOnBlockLongPressed?.invoke(
+                                    tapped,
+                                    tapped.xmin * size.width,
+                                    tapped.ymin * size.height,
+                                    (tapped.xmax - tapped.xmin) * size.width,
+                                    (tapped.ymax - tapped.ymin) * size.height,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    onTap = { offset ->
+                        val tapped = hitBlock(offset)
+                        if (tapped == null) {
+                            currentOnEmptyTap()
+                        } else {
+                            val tapX = (offset.x / size.width).coerceIn(0f, 1f)
+                            val tapY = (offset.y / size.height).coerceIn(0f, 1f)
+                            currentOnBlockTapped(tapped, tapX, tapY)
+                        }
+                    },
+                )
             },
     ) {
         blocks.forEach { block ->
@@ -195,8 +261,20 @@ private fun DrawScope.drawMatchHighlight(
         if (absStart < lineEnd && absEnd > accumulated && i == geoIndex) {
             val overlapL = maxOf(absStart, accumulated)
             val overlapR = minOf(absEnd, lineEnd)
-            val startFrac = (overlapL - accumulated).toFloat() / lineLen.coerceAtLeast(1)
-            val endFrac = (overlapR - accumulated).toFloat() / lineLen.coerceAtLeast(1)
+            val lineIsVertical = OcrHitTester.isLineVertical(
+                block.vertical,
+                geo.xmin * size.width,
+                geo.ymin * size.height,
+                geo.xmax * size.width,
+                geo.ymax * size.height,
+            )
+            val (startFrac, endFrac) = OcrHitTester.rangeSpan(
+                text = block.lines[i],
+                start = overlapL - accumulated,
+                end = overlapR - accumulated,
+                vertical = lineIsVertical,
+                charSpans = geo.charSpans,
+            )
 
             val lCx = (geo.xmin + geo.xmax) / 2f
             val lCy = (geo.ymin + geo.ymax) / 2f
@@ -214,14 +292,7 @@ private fun DrawScope.drawMatchHighlight(
             val padX = (lW - origW) / 2f
             val padY = (lH - origH) / 2f
 
-            if (OcrHitTester.isLineVertical(
-                    block.vertical,
-                    geo.xmin * size.width,
-                    geo.ymin * size.height,
-                    geo.xmax * size.width,
-                    geo.ymax * size.height,
-                )
-            ) {
+            if (lineIsVertical) {
                 drawRect(
                     color = highlightColor,
                     topLeft = Offset(lLeft, lTop + padY + origH * startFrac),
@@ -237,6 +308,202 @@ private fun DrawScope.drawMatchHighlight(
             return
         }
         accumulated = lineEnd
+    }
+}
+
+@Composable
+fun BoxScope.OcrSelectionPanel(
+    state: OcrSelectionPanelState,
+    onDismiss: () -> Unit,
+    onLookup: ((String) -> Unit)? = null,
+    isScreenCoordinates: Boolean = false,
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(10f),
+    ) {
+        val density = LocalDensity.current
+        val clipboardManager = LocalClipboardManager.current
+        val rootLocation = remember { IntArray(2) }
+        if (isScreenCoordinates) {
+            LocalView.current.getLocationOnScreen(rootLocation)
+        } else {
+            rootLocation[0] = 0
+            rootLocation[1] = 0
+        }
+
+        val margin = 16.dp
+        val availableWidth = (maxWidth - 32.dp).coerceAtLeast(1.dp)
+        val panelWidth = minOf(availableWidth, 360.dp)
+        val availableHeight = (maxHeight - 32.dp).coerceAtLeast(1.dp)
+        val panelMaxHeight = minOf(availableHeight, 280.dp)
+
+        val anchorCenterX = with(density) {
+            (state.anchorX + state.anchorWidth / 2f - rootLocation[0]).toDp()
+        }
+        val anchorTop = with(density) {
+            (state.anchorY - rootLocation[1]).toDp()
+        }
+        val anchorHeight = with(density) {
+            state.anchorHeight.toDp()
+        }
+
+        val xUpperBound = (maxWidth - panelWidth - margin).let {
+            if (it > margin) it else margin
+        }
+        val requestedX = anchorCenterX - panelWidth / 2
+        val panelX = requestedX.coerceIn(margin, xUpperBound)
+
+        val belowY = anchorTop + anchorHeight + 8.dp
+        val aboveY = anchorTop - panelMaxHeight - 8.dp
+        val fitsBelow = belowY + panelMaxHeight + margin <= maxHeight
+        val requestedY = if (fitsBelow) belowY else aboveY
+        val yUpperBound = (maxHeight - panelMaxHeight - margin).let {
+            if (it > margin) it else margin
+        }
+        val panelY = requestedY.coerceIn(margin, yUpperBound)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+
+        Surface(
+            modifier = Modifier
+                .offset(x = panelX, y = panelY)
+                .width(panelWidth)
+                .heightIn(max = panelMaxHeight),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val context = LocalContext.current
+                val textColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+                var selectionView by remember { mutableStateOf<TextView?>(null) }
+                val processTextActions = remember(context) { queryProcessTextActions(context) }
+                var moreExpanded by remember { mutableStateOf(false) }
+                fun activeSelectionText(): String {
+                    val tv = selectionView
+                    if (tv != null && tv.hasSelection()) {
+                        val start = tv.selectionStart.coerceIn(0, tv.text.length)
+                        val end = tv.selectionEnd.coerceIn(0, tv.text.length)
+                        if (start != end) {
+                            val lo = minOf(start, end)
+                            val hi = maxOf(start, end)
+                            return tv.text.subSequence(lo, hi).toString()
+                        }
+                    }
+                    return state.text
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                ) {
+                    // Use a native selectable TextView so Android's platform FloatingActionMode
+                    // provides ACTION_PROCESS_TEXT items (with <queries> visibility in the
+                    // manifest) and preserves Translate even after "Select All".
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth(),
+                        factory = { ctx ->
+                            TextView(ctx).apply {
+                                setTextIsSelectable(true)
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                                setLineSpacing(
+                                    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 4f, resources.displayMetrics),
+                                    1f,
+                                )
+                                setTextColor(textColorArgb)
+                                text = state.text
+                                selectionView = this
+                            }
+                        },
+                        update = { tv ->
+                            selectionView = tv
+                            tv.setTextColor(textColorArgb)
+                            if (tv.text.toString() != state.text) {
+                                tv.text = state.text
+                            }
+                        },
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(activeSelectionText()))
+                            onDismiss()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text("Copy", style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (onLookup != null) {
+                        TextButton(
+                            onClick = {
+                                val target = activeSelectionText()
+                                onDismiss()
+                                onLookup(target)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Lookup", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Box {
+                        TextButton(
+                            onClick = { moreExpanded = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("More", style = MaterialTheme.typography.labelMedium)
+                        }
+                        DropdownMenu(
+                            expanded = moreExpanded,
+                            onDismissRequest = { moreExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Share") },
+                                onClick = {
+                                    moreExpanded = false
+                                    launchShareText(context, activeSelectionText())
+                                },
+                            )
+                            processTextActions.forEach { action ->
+                                DropdownMenuItem(
+                                    text = { Text(action.label) },
+                                    onClick = {
+                                        moreExpanded = false
+                                        launchProcessTextAction(context, action, activeSelectionText())
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text("Close", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -266,27 +533,6 @@ fun OcrStatusOverlay(
                 Text(error.orEmpty())
             }
         }
-    }
-}
-
-@Composable
-fun OcrTapHint(
-    visible: Boolean,
-    hintText: String,
-    modifier: Modifier = Modifier,
-) {
-    if (!visible) return
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        tonalElevation = 2.dp,
-    ) {
-        Text(
-            text = hintText,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.bodyMedium,
-        )
     }
 }
 

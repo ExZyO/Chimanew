@@ -23,26 +23,124 @@
 #include <agg_span_gradient.h>
 #include <agg_span_interpolator_linear.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <array>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace {
 void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+/* Family names arrive from CSS and from the OpenType name table. Compare them
+ * trimmed, unquoted and lowercased so "Noto Sans CJK JP" matches its face. */
+std::string normalize_family(std::string_view value) {
+    size_t first = 0, last = value.size();
+    while (first < last && std::isspace(static_cast<unsigned char>(value[first]))) ++first;
+    while (last > first && std::isspace(static_cast<unsigned char>(value[last - 1]))) --last;
+    if (last - first >= 2 && (value[first] == '"' || value[first] == '\'') && value[last - 1] == value[first]) {
+        ++first; --last;
+        while (first < last && std::isspace(static_cast<unsigned char>(value[first]))) ++first;
+        while (last > first && std::isspace(static_cast<unsigned char>(value[last - 1]))) --last;
+    }
+    std::string out;
+    out.reserve(last - first);
+    for (size_t i = first; i < last; ++i)
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(value[i]))));
+    return out;
+}
+/* Generic families have no single installed face; keep the language-ranked
+ * fallback instead of guessing one. */
+bool generic_family(std::string_view name) {
+    return name == "serif" || name == "sans-serif" || name == "monospace" ||
+        name == "cursive" || name == "fantasy" || name == "system-ui" ||
+        name == "-apple-system" || name == "blinkmacsystemfont" || name == "ui-serif" ||
+        name == "ui-sans-serif" || name == "ui-monospace" || name == "ui-rounded" ||
+        name == "emoji" || name == "math" || name == "inherit" || name == "initial" ||
+        name == "unset" || name == "revert";
+}
 uint32_t codepoint(const uint16_t *text, size_t count, size_t at) {
     const uint32_t a = text[at];
     return a >= 0xd800 && a <= 0xdbff && at + 1 < count && text[at + 1] >= 0xdc00 && text[at + 1] <= 0xdfff
         ? 0x10000 + ((a - 0xd800) << 10) + text[at + 1] - 0xdc00 : a;
+}
+uint16_t be16(const unsigned char *p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }
+void append_utf8(std::string &out, uint32_t cp) {
+    if (cp < 0x80) out.push_back(static_cast<char>(cp));
+    else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else {
+        out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    }
+}
+/* HarfBuzz's name API is not available in every minimal build, so read the
+ * OpenType name table directly: typographic family (16), then family (1). */
+std::string family_from_name_table(hb_face_t *face) {
+    auto *blob = hb_face_reference_table(face, HB_TAG('n', 'a', 'm', 'e'));
+    if (!blob) return {};
+    unsigned length = 0;
+    const auto *data = reinterpret_cast<const unsigned char *>(hb_blob_get_data(blob, &length));
+    std::string family;
+    int best = 100;
+    if (data && length >= 6) {
+        const uint16_t count = be16(data + 2), storage = be16(data + 4);
+        for (uint16_t i = 0; i < count; ++i) {
+            const auto *record = data + 6 + static_cast<size_t>(i) * 12;
+            if (record + 12 > data + length) break;
+            const uint16_t platform = be16(record), encoding = be16(record + 2);
+            const uint16_t language = be16(record + 4), name = be16(record + 6);
+            const uint16_t bytes = be16(record + 8), offset = be16(record + 10);
+            if (name != 1 && name != 16) continue;
+            const size_t start = static_cast<size_t>(storage) + offset;
+            if (start + bytes > length) continue;
+            std::string value;
+            if (platform == 3 && (encoding == 1 || encoding == 10)) {
+                for (size_t at = 0; at + 1 < bytes; at += 2) {
+                    uint32_t cp = be16(data + start + at);
+                    if (cp >= 0xd800 && cp <= 0xdbff && at + 3 < bytes) {
+                        const uint32_t low = be16(data + start + at + 2);
+                        if (low >= 0xdc00 && low <= 0xdfff) {
+                            cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+                            at += 2;
+                        }
+                    }
+                    append_utf8(value, cp);
+                }
+            } else if (platform == 1 && encoding == 0) {
+                value.assign(reinterpret_cast<const char *>(data + start), bytes);
+            } else continue;
+            if (const auto nul = value.find('\0'); nul != std::string::npos) value.resize(nul);
+            auto candidate = normalize_family(value);
+            if (candidate.empty()) continue;
+            // Prefer typographic family, then English/neutral language records.
+            const int priority = (name == 16 ? 0 : 10) + (language == 0x409 || language == 0 ? 0 : 1);
+            if (priority < best) {
+                best = priority;
+                family = std::move(candidate);
+            }
+        }
+    }
+    hb_blob_destroy(blob);
+    return family;
 }
 struct FontData {
     hb_blob_t *blob = nullptr;
@@ -52,6 +150,7 @@ struct FontData {
      * native phase (a Japanese lookup opened every font in the catalog). */
     hb_font_t *probe = nullptr;
     bool color = false;
+    std::string family;
     std::once_flag ready;
     ~FontData() { if (probe) hb_font_destroy(probe); if (face) hb_face_destroy(face); if (blob) hb_blob_destroy(blob); }
     void load(const std::string &path, uint32_t collection) {
@@ -64,6 +163,7 @@ struct FontData {
             face = created;
             probe = hb_font_create(face);
             hb_ot_font_set_funcs(probe);
+            family = family_from_name_table(face);
             hb_tag_t tags[64];
             unsigned count = 64;
             hb_face_get_table_tags(face, 0, &count, tags);
@@ -111,6 +211,7 @@ struct Face {
         return hb_font_get_nominal_glyph(font().probe, cp, &glyph) && glyph;
     }
     bool color() { return font().color; }
+    const std::string &family() { return font().family; }
     void load();
     ~Face() = default;
 };
@@ -119,26 +220,48 @@ struct Face {
  * every font, which made measurement the largest native phase on the device.
  * Faces are stateful (size, synthetic slant) but every use configures them
  * first, and a thread only ever runs one document at a time. */
+/* Faces outlive the thread-local cache they came from: a document can be destroyed on the cleanup
+ * thread after the worker that rendered it has exited. The library therefore has to be reference
+ * counted too, or FT_Done_Face runs against a library that FT_Done_FreeType already tore down. */
+struct FreeTypeLibrary {
+    FT_Library handle = nullptr;
+    ~FreeTypeLibrary() {
+        if (handle) FT_Done_FreeType(handle);
+    }
+};
+struct GlyphPath {
+    agg::path_storage path;
+    FT_BBox bounds{};
+    uint64_t key = 0;
+};
+
 struct CachedFace {
+    std::shared_ptr<FreeTypeLibrary> library;
     FT_Face ft = nullptr;
     hb_font_t *hb = nullptr;
+    uint32_t last_ft_char_size = 0;
+    std::unordered_map<uint32_t, uint8_t> punct_kinds;
+    /* Persistent thread-local glyph outline cache keyed by (glyph_id, qsize_64, style_bits).
+       Avoids re-decomposing FreeType outlines across lookups on the same thread. */
+    std::unordered_map<uint64_t, GlyphPath> glyph_paths;
     ~CachedFace() {
         if (hb) hb_font_destroy(hb);
         if (ft) FT_Done_Face(ft);
     }
 };
 struct FontCache {
-    FT_Library library = nullptr;
+    std::shared_ptr<FreeTypeLibrary> library;
     std::map<std::pair<std::string, uint32_t>, std::shared_ptr<CachedFace>> faces;
-    ~FontCache() {
-        faces.clear();
-        if (library) FT_Done_FreeType(library);
-    }
+    ~FontCache() { faces.clear(); }
     std::shared_ptr<CachedFace> face(const std::string &path, uint32_t collection) {
         auto &entry = faces[{path, collection}];
         if (entry) return entry;
         require(!path.empty(), "Missing portable font path");
-        if (!library) require(FT_Init_FreeType(&library) == 0, "Cannot initialize FreeType");
+        if (!library) {
+            auto created = std::make_shared<FreeTypeLibrary>();
+            require(FT_Init_FreeType(&created->handle) == 0, "Cannot initialize FreeType");
+            library = std::move(created);
+        }
         auto loaded = std::make_shared<CachedFace>();
         const auto data = font_data(path, collection);
         unsigned bytes = 0;
@@ -146,11 +269,12 @@ struct FontCache {
         {
             DC_PROFILE("fonts.open");
             dc_profile::count("fonts.faces");
-            require(bytes <= LONG_MAX && FT_New_Memory_Face(library, memory, bytes, collection, &loaded->ft) == 0,
+            require(bytes <= LONG_MAX && FT_New_Memory_Face(library->handle, memory, bytes, collection, &loaded->ft) == 0,
                 "Cannot open portable font");
         }
         loaded->hb = hb_font_create(data->face);
         hb_ot_font_set_funcs(loaded->hb);
+        loaded->library = library;
         entry = std::move(loaded);
         return entry;
     }
@@ -177,6 +301,85 @@ using Renderer = agg::renderer_base<PixelFormat>;
 agg::rgba8 color(uint32_t argb) {
     return agg::rgba8((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, argb >> 24).premultiply();
 }
+// Cache AGG's coverage spans, never the composited pixels. Integer translations
+// with the same device-space fractional origin use exactly the same scanlines.
+// Keep this per worker (like FontCache), bounded independently of font count.
+struct GlyphMask {
+    FT_Face face = nullptr;
+    uint64_t path_key = 0;
+    double phase_x = 0, phase_y = 0;
+    float scale = 0;
+    // Each span stores biased x, biased y, length and that many cover bytes.
+    std::vector<uint8_t> spans;
+
+    void paint(Renderer& renderer, int x, int y, const agg::rgba8& ink) const {
+        for (size_t i = 0; i < spans.size();) {
+            const int dx = spans[i] - 128, dy = spans[i+1] - 128;
+            const int len = spans[i+2];
+            renderer.blend_solid_hspan(x + dx, y + dy, len, ink, spans.data() + i + 3);
+            i += len + 3;
+        }
+    }
+
+    void capture(agg::rasterizer_scanline_aa<>& rasterizer, agg::scanline_u8& scanline,
+                 Renderer& renderer, int x, int y, const agg::rgba8& ink, FT_Face owner) {
+        bool fits = true;
+        if (rasterizer.rewind_scanlines()) {
+            scanline.reset(rasterizer.min_x(), rasterizer.max_x());
+            while (rasterizer.sweep_scanline(scanline)) {
+                auto span = scanline.begin();
+                for (unsigned n = scanline.num_spans(); n; --n, ++span) {
+                    renderer.blend_solid_hspan(span->x, scanline.y(), span->len, ink, span->covers);
+                    if (!fits) continue;
+                    const int dx = span->x - x, dy = scanline.y() - y;
+                    if (dx < -128 || dx > 127 || dy < -128 || dy > 127 ||
+                        span->len > 255 || spans.size() + 3 + span->len > 1024) {
+                        fits = false;
+                        continue;
+                    }
+                    spans.push_back(static_cast<uint8_t>(dx + 128));
+                    spans.push_back(static_cast<uint8_t>(dy + 128));
+                    spans.push_back(static_cast<uint8_t>(span->len));
+                    spans.insert(spans.end(), span->covers, span->covers + span->len);
+                }
+            }
+        }
+        // Do not publish a partial mask on overflow or allocation failure.
+        if (fits) face = owner;
+    }
+};
+
+GlyphMask* mask_slot(const GlyphPath& glyph, FT_Face face, float scale, double x, double y,
+                     unsigned width, unsigned height, Renderer& renderer, const agg::rgba8& ink, bool& hit) {
+    // Clipping can alter boundary coverage. Require the entire control box
+    // inside both viewports. Large glyphs take the normal vector path.
+    const auto& b = glyph.bounds;
+    const double unit = scale / 64.;
+    if (!(x + b.xMin * unit >= 1 && y - b.yMax * unit >= 1 &&
+          x + b.xMax * unit < width - 1 && y - b.yMin * unit < height - 1 &&
+          std::max({std::abs(b.xMin),std::abs(b.xMax),std::abs(b.yMin),std::abs(b.yMax)}) * unit < 64 &&
+          x >= 0 && y >= 0 && x < 32000 && y < 32000)) return nullptr;
+    const int ix = static_cast<int>(x), iy = static_cast<int>(y);
+    const double fx = x - ix, fy = y - iy;
+    static thread_local std::vector<GlyphMask> masks(2048);
+    const uint64_t hash = glyph.key ^ (glyph.key >> 32) ^
+        static_cast<uint64_t>(fx * 65536) ^ (static_cast<uint64_t>(fy * 65536) << 16);
+    auto& slot = masks[(hash * 0x9e3779b97f4a7c15ull) >> 53];
+    if (slot.face == face && slot.path_key == glyph.key && slot.scale == scale &&
+        slot.phase_x == fx && slot.phase_y == fy) {
+        slot.paint(renderer, ix, iy, ink);
+        hit = true;
+        return nullptr;
+    }
+    slot.face = nullptr;
+    slot.path_key = glyph.key;
+    slot.scale = scale;
+    slot.phase_x = fx;
+    slot.phase_y = fy;
+    slot.spans.clear();
+    return &slot;
+}
+
 struct Outline {
     agg::path_storage path;
     double x = 0, y = 0;
@@ -207,14 +410,17 @@ struct dc_portable_document {
     FT_Library library = nullptr;
     std::vector<std::unique_ptr<Face>> faces;
     std::vector<Run> runs;
-    std::map<PathKey, agg::path_storage> paths;
     std::map<PathKey, GlyphVariant> half_variants;
-    std::map<uint32_t, uint32_t> coverage;
+    std::unordered_map<uint32_t, uint32_t> coverage;
     std::vector<uint32_t> text_faces;
     std::map<std::tuple<uint32_t,uint32_t,uint32_t,uint32_t>, PortableColorGlyph> color_glyphs;
+    std::string language;
+    hb_language_t hb_lang = HB_LANGUAGE_INVALID;
     bool measured = false;
-    dc_portable_document(dc_drawing_plan *p, const dc_font_file *files, size_t count) : plan(p) {
+    dc_portable_document(dc_drawing_plan *p, const dc_font_file *files, size_t count, const char *language)
+        : plan(p), language(language && *language ? language : "ja") {
         require(p && files && count, "Portable renderer needs a drawing plan and font files");
+        hb_lang = hb_language_from_string(this->language.c_str(), -1);
         faces.reserve(count);
         for (size_t i = 0; i < count; ++i) faces.push_back(std::make_unique<Face>(library, files[i]));
     }
@@ -240,30 +446,102 @@ struct dc_portable_document {
         face_values[slot] = selected;
         return selected;
     }
-    uint32_t cluster_face(const uint16_t *text, uint32_t start, uint32_t end) {
+    /* CSS font-family is resolved per style into face indexes in the order the
+       dictionary listed the families. A missing or generic family keeps the
+       language-ranked fallback order. */
+    std::vector<std::vector<uint32_t>> family_faces;
+    bool families_indexed = false;
+    bool any_family_faces = false;
+    void index_families() {
+        if (families_indexed) return;
+        families_indexed = true;
+        const auto v = dc_drawing_plan_view(plan);
+        family_faces.assign(v.font_count, {});
+        if (!v.font_count || !v.names || !v.names_bytes) return;
+        /* Parse requested CSS families first; only probe the system font catalog's
+           OpenType name tables if at least one style asks for a concrete, serif,
+           or monospace family (avoids mapping 200+ system fonts on default styles). */
+        std::vector<std::pair<uint32_t, std::string>> requests;
+        for (uint32_t style = 0; style < v.font_count; ++style) {
+            const auto &font = v.fonts[style];
+            if (!font.family_bytes || font.family_offset >= v.names_bytes) continue;
+            const size_t bytes = std::min<size_t>(font.family_bytes, v.names_bytes - font.family_offset);
+            const std::string_view list(v.names + font.family_offset, bytes);
+            for (size_t at = 0; at < list.size();) {
+                const auto comma = list.find(',', at);
+                auto item = list.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at);
+                if (const auto bang = item.find('!'); bang != std::string_view::npos) item = item.substr(0, bang);
+                auto family = normalize_family(item);
+                if (!family.empty()) {
+                    const bool want_serif = family == "serif" || family == "ui-serif";
+                    const bool want_mono = family == "monospace" || family == "ui-monospace";
+                    if (!generic_family(family) || want_serif || want_mono)
+                        requests.emplace_back(style, std::move(family));
+                }
+                if (comma == std::string_view::npos) break;
+                at = comma + 1;
+            }
+        }
+        if (requests.empty()) return;
+        std::vector<std::string> names;
+        names.reserve(faces.size());
+        for (auto &face : faces) names.push_back(face->family());
+        for (const auto &[style, family] : requests) {
+            const bool want_serif = family == "serif" || family == "ui-serif";
+            const bool want_mono = family == "monospace" || family == "ui-monospace";
+            for (uint32_t i = 0; i < names.size(); ++i) {
+                const bool match = (!generic_family(family) && names[i] == family) ||
+                    (want_serif && names[i].find("serif") != std::string::npos &&
+                        names[i].find("sans serif") == std::string::npos) ||
+                    (want_mono && (names[i].find("mono") != std::string::npos ||
+                        names[i].find("courier") != std::string::npos));
+                if (!match) continue;
+                auto &want = family_faces[style];
+                if (std::find(want.begin(), want.end(), i) == want.end()) {
+                    want.push_back(i);
+                    any_family_faces = true;
+                }
+            }
+        }
+    }
+    uint32_t face_for_style(uint32_t cp, uint32_t style) {
+        if (any_family_faces && style < family_faces.size())
+            for (const uint32_t i : family_faces[style])
+                if (faces[i]->covers(cp)) return i;
+        return face_for(cp);
+    }
+    uint32_t cluster_face(const uint16_t *text, uint32_t start, uint32_t end, uint32_t style) {
         const auto first = codepoint(text, end, start);
-        if (start + (first > 0xffff ? 2 : 1) == end) return face_for(first);
+        if (start + (first > 0xffff ? 2 : 1) == end) return face_for_style(first, style);
         bool emoji = false, monochrome = false;
         for (auto at = start; at < end; ++at) { emoji |= text[at] == 0xfe0f; monochrome |= text[at] == 0xfe0e; }
-        for (unsigned pass = 0; pass < 2; ++pass) for (uint32_t i = 0; i < faces.size(); ++i) {
+        const auto covers = [&](uint32_t i, unsigned pass) {
             const bool color = faces[i]->color();
-            if (!pass && ((emoji && !color) || (monochrome && color))) continue;
-            bool covered = true;
+            if (!pass && ((emoji && !color) || (monochrome && color))) return false;
             for (auto at = start; at < end;) {
                 const auto cp = codepoint(text, end, at);
                 at += cp > 0xffff ? 2 : 1;
                 if (cp == 0xfe0e || cp == 0xfe0f || (cp >= 0xe0100 && cp <= 0xe01ef) ||
                     hb_unicode_general_category(hb_unicode_funcs_get_default(), cp) == HB_UNICODE_GENERAL_CATEGORY_FORMAT) continue;
-                if (!faces[i]->covers(cp)) { covered = false; break; }
+                if (!faces[i]->covers(cp)) return false;
             }
-            if (covered) return i;
+            return true;
+        };
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            if (style < family_faces.size())
+                for (const uint32_t i : family_faces[style])
+                    if (covers(i, pass)) return i;
+            for (uint32_t i = 0; i < faces.size(); ++i)
+                if (covers(i, pass)) return i;
         }
-        return face_for(first);
+        return face_for_style(first, style);
     }
     uint32_t configured_face = UINT32_MAX;
     uint32_t configured_key = 0;
     float configured_size = 0;
     void configure(uint32_t i, const dc_drawing_font &font) {
+        faces[i]->load(); // hb_font_t is created here; shaping may pick a face metrics did not preload
+        require(faces[i]->hb != nullptr, "Cannot load portable font");
         const uint32_t key = (font.flags & 1) | (font.weight >= 600 ? 2 : 0);
         if (i == configured_face && key == configured_key && font.size == configured_size) return;
         hb_font_set_scale(faces[i]->hb, std::lround(font.size * 65536), std::lround(font.size * 65536));
@@ -282,7 +560,7 @@ struct dc_portable_document {
         auto buffer = hb_buffer_create();
         hb_buffer_add_codepoints(buffer, &cp, 1, 0, 1);
         hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
-        hb_buffer_set_language(buffer, hb_language_from_string("ja", -1));
+        hb_buffer_set_language(buffer, hb_lang);
         hb_buffer_guess_segment_properties(buffer);
         const hb_feature_t feature{HB_TAG('h','a','l','t'), 1, 0, UINT_MAX};
         hb_shape(faces[face]->hb, buffer, &feature, 1);
@@ -307,7 +585,8 @@ struct dc_portable_document {
     }
     bool blit(uint32_t face_index, uint32_t glyph, const dc_drawing_font &font, float x, float y,
               float scale, float sx, float sy, uint32_t width, uint32_t height, uint8_t *pixels, size_t stride) {
-        faces[face_index]->load();
+        if (font.size <= 0.f) return false;
+        if (!faces[face_index]->color()) return false;
         faces[face_index]->load();
         auto face = faces[face_index]->ft;
         if (!FT_HAS_COLOR(face)) return false;
@@ -338,6 +617,7 @@ struct dc_portable_document {
             }
             return true;
         }
+        faces[face_index]->cached->last_ft_char_size = 0;
         if (FT_Set_Char_Size(face, 0, std::lround(font.size * 64), 72, 72) != 0 &&
             (!FT_HAS_FIXED_SIZES(face) || FT_Select_Size(face, 0) != 0)) return false;
         if (FT_Load_Glyph(face, glyph, FT_LOAD_COLOR | FT_LOAD_NO_HINTING) != 0) return false;
@@ -382,6 +662,10 @@ struct dc_portable_document {
                uint32_t context, uint32_t context_count) {
         Run run{start, end, style, (v.levels[start] & 1) != 0, {}};
         const auto &font = v.fonts[style];
+        if (font.size <= 0.f) {
+            runs.push_back(std::move(run));
+            return;
+        }
         uint32_t at = start;
         while (at < end) {
             const auto face = text_faces[at];
@@ -392,7 +676,7 @@ struct dc_portable_document {
             hb_buffer_clear_contents(buffer);
             hb_buffer_add_utf16(buffer, v.text + context, context_count, at - context, until - at);
             hb_buffer_set_direction(buffer, v.levels[at] & 1 ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
-            hb_buffer_set_language(buffer, hb_language_from_string("ja", -1));
+            hb_buffer_set_language(buffer, hb_lang);
             hb_buffer_guess_segment_properties(buffer);
             hb_shape(faces[face]->hb, buffer, nullptr, 0);
             unsigned count;
@@ -428,6 +712,17 @@ struct dc_portable_document {
         std::fill(v.levels, v.levels + v.text_count, 0);
         std::vector<char> boundaries;
         text_faces.resize(v.text_count);
+        index_families();
+        // Every code point belongs to one request, so the request style decides
+        // which CSS family list applies to it.
+        std::vector<uint32_t> text_styles(v.text_count, 0);
+        for (size_t q = 0; q < v.request_count; ++q) {
+            const auto &request = v.requests[q];
+            const size_t begin = std::min<size_t>(request.start, v.text_count);
+            const size_t end = std::min<size_t>(static_cast<size_t>(request.start) + request.count, v.text_count);
+            for (size_t j = begin; j < end; ++j) text_styles[j] = request.style;
+        }
+
         for (size_t i = 0; i < v.context_count; ++i) {
             const auto &c = v.contexts[i];
             if (!c.count) continue;
@@ -451,17 +746,18 @@ struct dc_portable_document {
                 for (uint32_t j = c.start; j < c.start + c.count;) {
                     const auto cp = codepoint(v.text, v.text_count, j);
                     const uint32_t width = cp > 0xffff ? 2 : 1;
-                    std::fill(text_faces.begin() + j, text_faces.begin() + j + width, face_for(cp));
+                    std::fill(text_faces.begin() + j, text_faces.begin() + j + width,
+                        face_for_style(cp, text_styles[j]));
                     j += width;
                 }
             } else {
                 boundaries.resize(c.count);
                 DC_PROFILE("measure.graphemes");
-                set_graphemebreaks_utf16(v.text+c.start, c.count, "ja", boundaries.data());
+                set_graphemebreaks_utf16(v.text+c.start, c.count, language.c_str(), boundaries.data());
                 for (uint32_t from = 0; from < c.count;) {
                     auto until = from + 1;
                     while (until < c.count && boundaries[until-1] != GRAPHEMEBREAK_BREAK) ++until;
-                    const auto face = cluster_face(v.text, c.start+from, c.start+until);
+                    const auto face = cluster_face(v.text, c.start+from, c.start+until, text_styles[c.start+from]);
                     std::fill(text_faces.begin()+c.start+from, text_faces.begin()+c.start+until, face);
                     from = until;
                 }
@@ -469,7 +765,7 @@ struct dc_portable_document {
             if (!(c.annotation & 1)) {
                 boundaries.resize(c.count);
                 DC_PROFILE("measure.linebreak");
-                set_linebreaks_utf16(v.text + c.start, c.count, "ja", boundaries.data());
+                set_linebreaks_utf16(v.text + c.start, c.count, language.c_str(), boundaries.data());
                 for (uint32_t j = 0; j < c.count; ++j) v.breaks[c.start + j] = boundaries[j] <= LINEBREAK_ALLOWBREAK;
                 v.breaks[c.start + c.count - 1] = 1;
             }
@@ -503,34 +799,41 @@ struct dc_portable_document {
         const auto facts = dc_drawing_font_facts(plan);
         DC_PROFILE("measure.facts");
         faces.front()->load();
+        const auto primary_face = faces.front()->ft;
+        const auto primary_units = static_cast<float>(primary_face->units_per_EM);
+        const uint32_t em_idx = face_for(0x6f22);
+        faces[em_idx]->load();
+        auto os2 = static_cast<TT_OS2 *>(FT_Get_Sfnt_Table(faces[em_idx]->ft, ft_sfnt_os2));
+        const float os2_height = os2 ? static_cast<float>(os2->sTypoAscender - os2->sTypoDescender) : 0.f;
         for (size_t i = 0; i < facts.font_count; ++i) {
             const auto &font = v.fonts[facts.styles[i]];
-            const auto face = faces.front()->ft;
-            faces[face_for(0x6f22)]->load();
-            const auto em_face = faces[face_for(0x6f22)]->ft;
-            const auto units = static_cast<float>(face->units_per_EM);
-            const float ascent = -face->ascender * font.size / units, descent = -face->descender * font.size / units;
-            auto os2 = static_cast<TT_OS2 *>(FT_Get_Sfnt_Table(em_face, ft_sfnt_os2));
-            const float height = os2 ? os2->sTypoAscender - os2->sTypoDescender : 0;
-            const float em_ascent = height > 0 ? os2->sTypoAscender * font.size / height : -ascent * font.size / (descent - ascent);
-            const float em_descent = height > 0 ? -os2->sTypoDescender * font.size / height : descent * font.size / (descent - ascent);
+            const float ascent = -primary_face->ascender * font.size / primary_units;
+            const float descent = -primary_face->descender * font.size / primary_units;
+            const float em_ascent = os2_height > 0 ? os2->sTypoAscender * font.size / os2_height : -ascent * font.size / (descent - ascent);
+            const float em_descent = os2_height > 0 ? -os2->sTypoDescender * font.size / os2_height : descent * font.size / (descent - ascent);
             facts.metrics[i] = {ascent, descent, std::min(std::ceil(em_ascent * pixel_scale) / pixel_scale, -ascent),
                 std::min(std::ceil(em_descent * pixel_scale) / pixel_scale, descent)};
         }
         for (size_t i = 0; i < facts.punctuation_count; ++i) {
             const auto cp = facts.punctuation[i * 2 + 1];
-            const auto &font = v.fonts[facts.styles[facts.punctuation[i * 2]]];
-            faces[face_for(cp)]->load();
-            const auto face = faces[face_for(cp)]->ft;
+            auto &f = *faces[face_for(cp)];
+            f.load();
+            auto &cache = f.cached->punct_kinds;
+            auto found = cache.find(cp);
+            if (found != cache.end()) {
+                facts.punctuation_types[i] = found->second;
+                continue;
+            }
+            const auto face = f.ft;
             FT_Load_Char(face, cp, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING);
             const auto &m = face->glyph->metrics;
             const float half = face->glyph->advance.x / 2.f;
-            auto kind = m.width <= 0 ? 0 : m.horiBearingX + m.width <= half ? 2 : m.horiBearingX >= half ? 1 :
+            uint8_t kind = m.width <= 0 ? 0 : m.horiBearingX + m.width <= half ? 2 : m.horiBearingX >= half ? 1 :
                 m.width <= half && m.horiBearingX >= half / 2 ? 3 : 0;
             if ((cp == 0x2018 || cp == 0x201c) && kind != 1) kind = 4;
             if ((cp == 0x2019 || cp == 0x201d) && kind != 2) kind = 5;
+            cache.emplace(cp, kind);
             facts.punctuation_types[i] = kind;
-            (void)font;
         }
         dc_error error{};
         {
@@ -549,13 +852,24 @@ struct dc_portable_document {
         std::sort(runs.begin(), runs.end(), [](const Run &a, const Run &b) { return a.start < b.start; });
         measured = true;
     }
-    agg::path_storage &glyph_path(uint32_t face_index, uint32_t glyph, const dc_drawing_font &font) {
-        const PathKey key{face_index, glyph, static_cast<uint32_t>(std::lround(font.size * 64)), (font.flags & 1) | (font.weight >= 600 ? 2 : 0)};
-        auto found = paths.find(key);
-        if (found != paths.end()) return found->second;
+    GlyphPath &glyph_path(uint32_t face_index, uint32_t glyph, const dc_drawing_font &font) {
+        if (font.size <= 0.f) {
+            static GlyphPath empty;
+            return empty;
+        }
         faces[face_index]->load();
-        auto face = faces[face_index]->ft;
-        require(FT_Set_Char_Size(face, 0, std::lround(font.size * 64), 72, 72) == 0, "Cannot size font");
+        auto &cf = *faces[face_index]->cached;
+        const uint32_t qsize = static_cast<uint32_t>(std::lround(font.size * 64));
+        const uint32_t style_bits = (font.flags & 1) | (font.weight >= 600 ? 2 : 0);
+        const uint64_t key = (static_cast<uint64_t>(glyph) << 32) | (static_cast<uint64_t>(qsize) << 2) | style_bits;
+        auto found = cf.glyph_paths.find(key);
+        if (found != cf.glyph_paths.end()) return found->second;
+        if (cf.glyph_paths.size() >= 8192) cf.glyph_paths.clear();
+        auto face = cf.ft;
+        if (cf.last_ft_char_size != qsize) {
+            require(FT_Set_Char_Size(face, 0, qsize, 72, 72) == 0, "Cannot size font");
+            cf.last_ft_char_size = qsize;
+        }
         require(FT_Load_Glyph(face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) == 0, "Cannot load glyph outline");
         if (font.weight >= 600) FT_Outline_Embolden(&face->glyph->outline, std::lround(font.size * .025f * 64));
         if (font.flags & 1) {
@@ -566,7 +880,12 @@ struct dc_portable_document {
         FT_Outline_Funcs funcs{Outline::move, Outline::line, Outline::conic, Outline::cubic, 0, 0};
         require(FT_Outline_Decompose(&face->glyph->outline, &funcs, &result) == 0, "Cannot decompose glyph");
         if (result.contour) result.path.close_polygon();
-        return paths.emplace(key, result.path).first->second;
+        agg::conv_curve<agg::path_storage> curve(result.path);
+        auto& entry = cf.glyph_paths[key];
+        entry.key = key;
+        FT_Outline_Get_CBox(&face->glyph->outline, &entry.bounds);
+        entry.path.concat_path(curve);
+        return entry;
     }
     void raster(uint32_t source, float scale, float sx, float sy, uint32_t width, uint32_t height, uint8_t *pixels, size_t stride,
                 const uint32_t *text_color = nullptr) {
@@ -578,7 +897,11 @@ struct dc_portable_document {
         agg::rendering_buffer buffer(pixels, width, height, static_cast<int>(stride));
         PixelFormat format(buffer);
         Renderer renderer(format);
-        renderer.clear(agg::rgba8(0, 0, 0, 0));
+        if (stride == static_cast<size_t>(width) * 4) {
+            std::memset(pixels, 0, static_cast<size_t>(height) * stride);
+        } else {
+            for (uint32_t r = 0; r < height; ++r) std::memset(pixels + static_cast<size_t>(r) * stride, 0, static_cast<size_t>(width) * 4);
+        }
         agg::rasterizer_scanline_aa<> rasterizer;
         rasterizer.clip_box(0, 0, width, height);
         agg::scanline_u8 scanline;
@@ -595,37 +918,65 @@ struct dc_portable_document {
             if (c.kind == 2 || c.y >= sy + height / scale || c.y + c.height <= sy || c.x >= sx + width / scale || c.x + c.width <= sx) continue;
             if (c.kind == 0) {
                 const auto &font = v.fonts[c.style];
-                float pen = 0;
-                const auto first = std::lower_bound(runs.begin(), runs.end(), c.start,
-                    [](const Run &run, uint32_t offset) { return run.end <= offset; });
-                for (auto it = first; it != runs.end() && it->start < c.start + c.count; ++it) {
-                    const auto &run = *it;
-                    if (c.start >= run.end || c.start + c.count <= run.start) continue;
-                    for (const auto &g : run.glyphs) {
-                        if (g.cluster < c.start || g.cluster >= c.start + c.count) continue;
-                        const auto glyph = c.flags & 16 ? half_variant(g.face,
-                            codepoint(v.text, v.text_count, g.cluster), font) : GlyphVariant{g.id, g.dx, g.dy};
-                        if (blit(g.face, glyph.id, font, c.x + pen + glyph.dx, c.baseline + glyph.dy,
-                            scale, sx, sy, width, height, pixels, stride)) {
+                if (font.size <= 0.f) continue;
+                const uint32_t draw_color = text_color ? *text_color : c.color;
+                if (draw_color >> 24) {
+                    float pen = 0;
+                    const auto first = std::lower_bound(runs.begin(), runs.end(), c.start,
+                        [](const Run &run, uint32_t offset) { return run.end <= offset; });
+                    for (auto it = first; it != runs.end() && it->start < c.start + c.count; ++it) {
+                        const auto &run = *it;
+                        if (c.start >= run.end || c.start + c.count <= run.start) continue;
+                        for (const auto &g : run.glyphs) {
+                            if (g.cluster < c.start || g.cluster >= c.start + c.count) continue;
+                            const auto glyph = c.flags & 16 ? half_variant(g.face,
+                                codepoint(v.text, v.text_count, g.cluster), font) : GlyphVariant{g.id, g.dx, g.dy};
+                            if (blit(g.face, glyph.id, font, c.x + pen + glyph.dx, c.baseline + glyph.dy,
+                                scale, sx, sy, width, height, pixels, stride)) {
+                                pen += g.advance;
+                                continue;
+                            }
+                            auto& outline = glyph_path(g.face, glyph.id, font);
+                            const double gx = c.x + pen + glyph.dx, gy = c.baseline + glyph.dy;
                             pen += g.advance;
-                            continue;
+                            const double x = gx * scale - sx * scale, y = gy * scale - sy * scale;
+                            auto face = faces[g.face]->ft;
+                            auto ink = color(draw_color);
+                            bool hit = false;
+                            auto* mask = mask_slot(outline, face, scale, x, y, width, height, renderer, ink, hit);
+                            if (hit) continue;
+                            agg::trans_affine position;
+                            position.translate(gx, gy);
+                            agg::conv_transform<agg::path_storage> placed(outline.path, position);
+                            if (!mask) {
+                                fill(placed, draw_color);
+                                continue;
+                            }
+                            agg::trans_affine transform(scale, 0, 0, scale, -sx * scale, -sy * scale);
+                            agg::conv_transform<decltype(placed)> transformed(placed, transform);
+                            rasterizer.reset();
+                            rasterizer.filling_rule(agg::fill_non_zero);
+                            rasterizer.add_path(transformed);
+                            mask->capture(rasterizer, scanline, renderer, static_cast<int>(x),
+                                          static_cast<int>(y), ink, face);
                         }
-                        auto &path = glyph_path(g.face, glyph.id, font);
-                        agg::conv_curve<agg::path_storage> curve(path);
-                        agg::trans_affine position;
-                        position.translate(c.x + pen + glyph.dx, c.baseline + glyph.dy);
-                        agg::conv_transform<decltype(curve)> placed(curve, position);
-                        fill(placed, text_color ? *text_color : c.color);
-                        pen += g.advance;
                     }
                 }
                 if (font.flags & 6) {
-                    const float y = c.baseline + (font.flags & 2 ? font.size * .1f : -font.size * .3f);
-                    agg::rounded_rect line(c.x, y, c.x + c.width, y + std::max(.5f, font.size / 16), 0);
-                    fill(line, text_color ? *text_color : c.color);
+                    const uint32_t deco_color = text_color ? *text_color : c.border ? c.border : c.color;
+                    if (deco_color >> 24) {
+                        const float y = c.baseline + (font.flags & 2 ? font.size * .1f : -font.size * .3f);
+                        agg::rounded_rect line(c.x, y, c.x + c.width, y + std::max(.5f, font.size / 16), 0);
+                        fill(line, deco_color);
+                    }
                 }
             } else if (c.kind == 1) {
-                agg::rounded_rect outer(c.x, c.y, c.x + c.width, c.y + c.height, c.radius);
+                const float r_tl = (c.flags & 0x1000) ? 0.f : c.radius;
+                const float r_tr = (c.flags & 0x2000) ? 0.f : c.radius;
+                const float r_br = (c.flags & 0x4000) ? 0.f : c.radius;
+                const float r_bl = (c.flags & 0x8000) ? 0.f : c.radius;
+                agg::rounded_rect outer(c.x, c.y, c.x + c.width, c.y + c.height, 0);
+                outer.radius(r_tl, r_tl, r_tr, r_tr, r_br, r_br, r_bl, r_bl);
                 outer.normalize_radius();
                 if (c.color >> 24) fill(outer, c.color);
                 if (c.stroke > 0 && c.border >> 24) {
@@ -636,10 +987,10 @@ struct dc_portable_document {
                     border.concat_path(outer);
                     if (c.width > l + r && c.height > t + b) {
                         agg::rounded_rect inner(c.x + l, c.y + t, c.x + c.width - r, c.y + c.height - b, 0);
-                        inner.radius(std::max(0.f, c.radius - l), std::max(0.f, c.radius - t),
-                            std::max(0.f, c.radius - r), std::max(0.f, c.radius - t),
-                            std::max(0.f, c.radius - r), std::max(0.f, c.radius - b),
-                            std::max(0.f, c.radius - l), std::max(0.f, c.radius - b));
+                        inner.radius(std::max(0.f, r_tl - l), std::max(0.f, r_tl - t),
+                            std::max(0.f, r_tr - r), std::max(0.f, r_tr - t),
+                            std::max(0.f, r_br - r), std::max(0.f, r_br - b),
+                            std::max(0.f, r_bl - l), std::max(0.f, r_bl - b));
                         inner.normalize_radius(); border.concat_path(inner);
                     }
                     fill(border, c.border, true);
@@ -686,8 +1037,11 @@ template<class F> int guarded(dc_error *error, F &&fn) {
 }
 }
 int dc_portable_create(dc_drawing_plan *plan, const dc_font_file *files, size_t count, dc_portable_document **out, dc_error *error) {
+    return dc_portable_create_language(plan, files, count, "ja", out, error);
+}
+int dc_portable_create_language(dc_drawing_plan *plan, const dc_font_file *files, size_t count, const char *language, dc_portable_document **out, dc_error *error) {
     if (out) *out = nullptr;
-    return guarded(error, [&] { require(out != nullptr, "Missing portable output"); *out = new dc_portable_document(plan, files, count); });
+    return guarded(error, [&] { require(out != nullptr, "Missing portable output"); *out = new dc_portable_document(plan, files, count, language); });
 }
 int dc_portable_measure(dc_portable_document *doc, float pixel_scale, dc_error *error) {
     return guarded(error, [&] { require(doc != nullptr, "Closed portable document"); doc->measure(pixel_scale); });

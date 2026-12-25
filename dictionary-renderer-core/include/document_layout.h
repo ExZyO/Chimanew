@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 typedef struct dc_layout_document dc_layout_document;
-typedef struct dc_text_measurement { uint64_t handle; float min_width, max_width; } dc_text_measurement;
+typedef struct dc_text_measurement { uint64_t handle; float min_width, max_width, marker_width; } dc_text_measurement;
 typedef struct dc_text_geometry { float width, height; uint32_t lines; } dc_text_geometry;
 /* One prepared handle per paragraph. Intrinsic widths and allocated wrapping use
  * the SAME handle; no JSON, selector matching, or semantic lowering in callbacks.
@@ -15,6 +15,8 @@ typedef struct dc_text_engine {
     int (*prepare)(void*, const dc_prepared_view*, uint32_t paragraph, uint32_t needs_intrinsic, dc_text_measurement*, dc_error*);
     int (*wrap)(void*, uint64_t handle, float width, dc_text_geometry*, dc_error*);
     void (*release)(void*, uint64_t handle);
+    /* Optional: top padding above the paragraph's block (ruby annotation space). */
+    void (*block_padding)(void*, uint32_t paragraph, float padding);
 } dc_text_engine;
 typedef struct dc_paragraph_placement {
     uint32_t paragraph, source;

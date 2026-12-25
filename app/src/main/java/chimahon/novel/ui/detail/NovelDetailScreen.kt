@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +49,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.HorizontalDivider
@@ -103,6 +104,8 @@ import chimahon.novel.data.BookStorage
 import chimahon.novel.ui.reader.NovelReaderActivity
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
+import eu.kanade.presentation.components.TabbedDialog
+import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.entries.components.EntryBottomActionMenu
 import eu.kanade.presentation.entries.components.EntryToolbar
@@ -124,12 +127,14 @@ import eu.kanade.tachiyomi.sourcenovel.NovelSource
 import eu.kanade.tachiyomi.sourcenovel.NovelsPageSource
 import eu.kanade.tachiyomi.sourcenovel.model.SNNovel
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import tachiyomi.domain.episode.service.missingEpisodesCount
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.novel.model.Novel
 import tachiyomi.domain.source.novel.model.StubNovelSource
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.SortItem
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -214,8 +219,8 @@ data class NovelDetailScreen(
             .collectAsState(initial = libraryPreferences.swipeToEndAction().get())
         val downloadManager = remember { Injekt.get<NovelDownloadManager>() }
         val downloadQueue by downloadManager.queueState.collectAsState()
-        val visibleChapters = remember(chapters, state.unreadOnly, state.bookmarkedOnly) {
-            state.visibleChapters
+        val visibleChapters = remember(chapters, state.downloadedOnly, state.unreadOnly, state.bookmarkedOnly, downloadQueue) {
+            state.visibleChapters(downloadManager::isDownloaded)
         }
         val uiPreferences = remember { Injekt.get<UiPreferences>() }
         var layoutSize by remember { mutableStateOf(IntSize.Zero) }
@@ -254,16 +259,15 @@ data class NovelDetailScreen(
             NovelChapterSettingsDialog(
                 sortMode = state.sortMode,
                 sortDescending = state.sortDescending,
+                downloadedOnly = state.downloadedOnly,
                 unreadOnly = state.unreadOnly,
                 bookmarkedOnly = state.bookmarkedOnly,
                 onDismiss = { showChapterSettings = false },
-                onSortModeSelected = { mode ->
-                    screenModel.setSortMode(mode)
-                    showChapterSettings = false
+                onSortModeSelected = { mode -> screenModel.setSortMode(mode) },
+                onFilterChanged = { downloaded, unread, bookmarked ->
+                    screenModel.setChapterFilter(downloaded, unread, bookmarked)
                 },
-                onFilterChanged = { unread, bookmarked ->
-                    screenModel.setChapterFilter(unread, bookmarked)
-                },
+                onReset = screenModel::resetChapterSettings,
             )
         }
 
@@ -364,7 +368,7 @@ data class NovelDetailScreen(
                 EntryToolbar(
                     title = state.novel.title,
                     hasFilters = state.sortMode != NovelSort.SORT_SOURCE || !state.sortDescending ||
-                        state.unreadOnly || state.bookmarkedOnly,
+                        state.downloadedOnly || state.unreadOnly || state.bookmarkedOnly,
                     navigateUp = navigator::pop,
                     onClickFilter = { showChapterSettings = true },
                     onClickShare = { shareNovel(context, state.novel, source) },
@@ -422,12 +426,17 @@ data class NovelDetailScreen(
                     }.takeIf { state.dbNovel != null && !isLocalSource && !state.isDownloadSource && selectedItems.fastAny { !downloadManager.isDownloaded(it.id) } },
                     onDeleteClicked = {
                         screenModel.showDialog(Dialog.DeleteChapters)
-                    }.takeIf { state.dbNovel != null && !isLocalSource && !state.isDownloadSource && selectedItems.fastAny { downloadManager.isDownloaded(it.id) } },
+                    }.takeIf {
+                        state.dbNovel != null && !state.isDownloadSource && (
+                            (isLocalSource && selectedItems.isNotEmpty()) ||
+                                (!isLocalSource && selectedItems.fastAny { downloadManager.isDownloaded(it.id) })
+                            )
+                    },
                 )
             },
             floatingActionButton = {
                 val isFABVisible = hasUnread && !isAnySelected && !openingChapter
-                val isReading = remember(chapters) { chapters.fastAny { it.isRead } }
+                val isReading = remember(chapters) { chapters.fastAny { it.isRead || it.lastPageRead > 0L } }
                 SmallExtendedFloatingActionButton(
                     text = {
                         Text(
@@ -710,9 +719,17 @@ data class NovelDetailScreen(
                                 items(visibleChapters, key = { "ch_${it.snChapter.url}" }) { item ->
                                     val download = downloadQueue.firstOrNull { it.chapterId == item.id }
                                     val downloadState = download?.state ?: downloadManager.getDownloadState(item.id)
-                                    val readProgressText = if (item.lastPageRead > 0 && !item.isRead) {
-                                        "${item.lastPageRead} chars"
-                                    } else null
+                                    val totalChars = item.novelChapter?.totalCharacters ?: 0L
+                                    val readProgressText = when {
+                                        totalChars > 0L && item.lastPageRead > 0L && !item.isRead -> {
+                                            val pct = ((item.lastPageRead.toDouble() / totalChars) * 100.0)
+                                                .coerceIn(0.0, 99.9).toInt()
+                                            "$pct% · ${formatNovelCharCount(item.lastPageRead)} / ${formatNovelCharCount(totalChars)}"
+                                        }
+                                        totalChars > 0L -> "${formatNovelCharCount(totalChars)} chars"
+                                        item.lastPageRead > 0L && !item.isRead -> "${formatNovelCharCount(item.lastPageRead)} chars"
+                                        else -> null
+                                    }
 
                                     MangaChapterListItem(
                                         title = item.snChapter.name,
@@ -728,12 +745,16 @@ data class NovelDetailScreen(
                                         downloadIndicatorEnabled = !state.selectionMode && !isLocalSource,
                                         supportsOcr = false,
                                         downloadStateProvider = {
-                                            when (downloadState) {
-                                                chimahon.novel.download.NovelDownload.State.DOWNLOADED -> Download.State.DOWNLOADED
-                                                chimahon.novel.download.NovelDownload.State.DOWNLOADING -> Download.State.DOWNLOADING
-                                                chimahon.novel.download.NovelDownload.State.QUEUED -> Download.State.QUEUE
-                                                chimahon.novel.download.NovelDownload.State.ERROR -> Download.State.ERROR
-                                                else -> Download.State.NOT_DOWNLOADED
+                                            if (isLocalSource) {
+                                                Download.State.DOWNLOADED
+                                            } else {
+                                                when (downloadState) {
+                                                    chimahon.novel.download.NovelDownload.State.DOWNLOADED -> Download.State.DOWNLOADED
+                                                    chimahon.novel.download.NovelDownload.State.DOWNLOADING -> Download.State.DOWNLOADING
+                                                    chimahon.novel.download.NovelDownload.State.QUEUED -> Download.State.QUEUE
+                                                    chimahon.novel.download.NovelDownload.State.ERROR -> Download.State.ERROR
+                                                    else -> Download.State.NOT_DOWNLOADED
+                                                }
                                             }
                                         },
                                         downloadProgressProvider = {
@@ -874,76 +895,78 @@ private fun NovelDetailsCinematicBackgroundContainer(
 private fun NovelChapterSettingsDialog(
     sortMode: Long,
     sortDescending: Boolean,
+    downloadedOnly: Boolean,
     unreadOnly: Boolean,
     bookmarkedOnly: Boolean,
     onDismiss: () -> Unit,
     onSortModeSelected: (Long) -> Unit,
-    onFilterChanged: (unread: Boolean, bookmarked: Boolean) -> Unit,
+    onFilterChanged: (downloaded: Boolean, unread: Boolean, bookmarked: Boolean) -> Unit,
+    onReset: () -> Unit,
 ) {
-    AlertDialog(
+    TabbedDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(MR.strings.action_filter)) },
-        text = {
-            Column {
-                // Mirrors eu.kanade.presentation.manga.ChapterSettingsDialog.SortPage (app/src/main/java/eu/kanade/presentation/manga/ChapterSettingsDialog.kt:193)
-                // and domain sorting in tachiyomi.domain.chapter.service.ChapterSort.kt:14 / tachiyomi.domain.episode.service.EpisodeSort.kt:14
-                SortItem(
-                    label = stringResource(MR.strings.sort_by_source),
-                    sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_SOURCE },
-                    onClick = { onSortModeSelected(NovelSort.SORT_SOURCE) },
-                )
-                SortItem(
-                    label = stringResource(MR.strings.sort_by_number),
-                    sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_NUMBER },
-                    onClick = { onSortModeSelected(NovelSort.SORT_NUMBER) },
-                )
-                SortItem(
-                    label = stringResource(MR.strings.sort_by_upload_date),
-                    sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_UPLOAD_DATE },
-                    onClick = { onSortModeSelected(NovelSort.SORT_UPLOAD_DATE) },
-                )
-                SortItem(
-                    label = stringResource(MR.strings.action_sort_alpha),
-                    sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_ALPHABET },
-                    onClick = { onSortModeSelected(NovelSort.SORT_ALPHABET) },
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onFilterChanged(!unreadOnly, bookmarkedOnly) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
+        tabTitles = persistentListOf(
+            stringResource(MR.strings.action_filter),
+            stringResource(MR.strings.action_sort),
+        ),
+        tabOverflowMenuContent = { closeMenu ->
+            DropdownMenuItem(
+                text = { Text(stringResource(MR.strings.action_reset)) },
+                onClick = {
+                    onReset()
+                    closeMenu()
+                },
+            )
+        },
+    ) { page ->
+        Column(
+            modifier = Modifier
+                .padding(vertical = TabbedDialogPaddings.Vertical)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            when (page) {
+                0 -> {
+                    CheckboxItem(
+                        label = stringResource(MR.strings.label_downloaded),
+                        checked = downloadedOnly,
+                        onClick = { onFilterChanged(!downloadedOnly, unreadOnly, bookmarkedOnly) },
+                    )
+                    CheckboxItem(
+                        label = stringResource(MR.strings.action_filter_unread),
                         checked = unreadOnly,
-                        onCheckedChange = { onFilterChanged(it, bookmarkedOnly) },
+                        onClick = { onFilterChanged(downloadedOnly, !unreadOnly, bookmarkedOnly) },
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(MR.strings.action_filter_unread))
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onFilterChanged(unreadOnly, !bookmarkedOnly) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
+                    CheckboxItem(
+                        label = stringResource(MR.strings.action_filter_bookmarked),
                         checked = bookmarkedOnly,
-                        onCheckedChange = { onFilterChanged(unreadOnly, it) },
+                        onClick = { onFilterChanged(downloadedOnly, unreadOnly, !bookmarkedOnly) },
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(MR.strings.action_filter_bookmarked))
+                }
+                1 -> {
+                    SortItem(
+                        label = stringResource(MR.strings.sort_by_source),
+                        sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_SOURCE },
+                        onClick = { onSortModeSelected(NovelSort.SORT_SOURCE) },
+                    )
+                    SortItem(
+                        label = stringResource(MR.strings.sort_by_number),
+                        sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_NUMBER },
+                        onClick = { onSortModeSelected(NovelSort.SORT_NUMBER) },
+                    )
+                    SortItem(
+                        label = stringResource(MR.strings.sort_by_upload_date),
+                        sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_UPLOAD_DATE },
+                        onClick = { onSortModeSelected(NovelSort.SORT_UPLOAD_DATE) },
+                    )
+                    SortItem(
+                        label = stringResource(MR.strings.action_sort_alpha),
+                        sortDescending = sortDescending.takeIf { sortMode == NovelSort.SORT_ALPHABET },
+                        onClick = { onSortModeSelected(NovelSort.SORT_ALPHABET) },
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(MR.strings.action_ok))
-            }
-        },
-    )
+        }
+    }
 }
 
 private fun openChapter(
@@ -967,15 +990,31 @@ private fun openChapter(
             val chapterIndex = ordered.indexOf(item).takeIf { it >= 0 } ?: 0
             // The reader takes identity + target from the row.
             val openNovelId = screenModel.state.value.dbNovel?.id
-            val bookDir = withContext(Dispatchers.IO) {
-                SourceChapterBookBuilder.ensureBookDir(
-                    context,
-                    SourceChapterBookBuilder.bookId(source, novel),
-                )
-            }
-            // Tapped chapter fills in-reader; fetching here too would only contend on the book lock.
-            withContext(Dispatchers.Main) {
-                NovelReaderActivity.launch(context, bookDir, openNovelId, chapterIndex)
+            val chapterUrl = item.novelChapter?.url ?: item.snChapter.url
+            if (chimahon.novel.source.NovelLocalSource.isVolumeChapterUrl(chapterUrl)) {
+                val (stableId, volumeFileName) = chimahon.novel.source.NovelLocalSource.splitChapterUrl(chapterUrl)
+                val volumeDir = withContext(Dispatchers.IO) {
+                    chimahon.novel.source.LocalNovelFiles.ensureReadableDir(context, stableId, volumeFileName)
+                } ?: throw IllegalStateException("Volume files not found on disk")
+                withContext(Dispatchers.Main) {
+                    NovelReaderActivity.launch(
+                        context = context,
+                        bookDir = volumeDir,
+                        novelId = openNovelId,
+                        chapterId = item.novelChapter?.id,
+                    )
+                }
+            } else {
+                val bookDir = withContext(Dispatchers.IO) {
+                    SourceChapterBookBuilder.ensureBookDir(
+                        context,
+                        SourceChapterBookBuilder.bookId(source, novel),
+                    )
+                }
+                // Tapped chapter fills in-reader; fetching here too would only contend on the book lock.
+                withContext(Dispatchers.Main) {
+                    NovelReaderActivity.launch(context, bookDir, openNovelId, chapterIndex)
+                }
             }
             withContext(Dispatchers.Main) {
                 onDone()
@@ -985,6 +1024,14 @@ private fun openChapter(
                 onError(e.message?.takeIf { it.isNotBlank() } ?: "Failed to open chapter")
             }
         }
+    }
+}
+
+private fun formatNovelCharCount(count: Long): String {
+    return when {
+        count >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0)
+        count >= 1_000L -> String.format(java.util.Locale.US, "%.1fk", count / 1_000.0)
+        else -> count.toString()
     }
 }
 
