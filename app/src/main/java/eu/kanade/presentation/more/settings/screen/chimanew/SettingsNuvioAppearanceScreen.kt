@@ -1,11 +1,18 @@
 // EaZy Nuvio+ / Chimanew
 package eu.kanade.presentation.more.settings.screen.chimanew
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
@@ -17,6 +24,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -33,108 +41,235 @@ object SettingsNuvioAppearanceScreen : SearchableSettings {
         val navigator = LocalNavigator.currentOrThrow
         val preferences = remember { Injekt.get<ChimanewPreferences>() }
         val posterState by PosterCardStyleRepository.uiState.collectAsState()
+        val detailsBackgroundMode by preferences.detailsBackgroundMode().collectPrefAsState()
+        val detailsPageLayout by preferences.detailsPageLayout().collectPrefAsState()
+
+        val posterSizeLabel = when {
+            posterState.widthDp <= 108 -> "Compact"
+            posterState.widthDp <= 136 -> "Balanced"
+            posterState.widthDp <= 162 -> "Large"
+            else -> "Extra Large"
+        }
+        val cornerStyleLabel = when {
+            posterState.cornerRadiusDp <= 4 -> "Sharp corners"
+            posterState.cornerRadiusDp <= 12 -> "Rounded corners"
+            else -> "Soft pill corners"
+        }
 
         return listOf(
             Preference.PreferenceGroup(
-                title = "Poster & Card Styling",
+                title = "Details Page Look",
                 preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Details Page Background",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Background Atmosphere",
+                                subtitle = "Applies to Manga, Anime, and Novel details pages",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChimanewVisualOptionTile(
+                                    title = "Cinematic Blur",
+                                    subtitle = "Blurred artwork canvas",
+                                    isSelected = detailsBackgroundMode == 0,
+                                    onClick = { preferences.detailsBackgroundMode().set(0) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    DetailsBackgroundWireframe(mode = 0)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Ambient Glow",
+                                    subtitle = "Cover color aura",
+                                    isSelected = detailsBackgroundMode == 1,
+                                    onClick = { preferences.detailsBackgroundMode().set(1) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    DetailsBackgroundWireframe(mode = 1)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Solid Theme",
+                                    subtitle = "Classic clean dark",
+                                    isSelected = detailsBackgroundMode == 2,
+                                    onClick = { preferences.detailsBackgroundMode().set(2) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    DetailsBackgroundWireframe(mode = 2)
+                                }
+                            }
+                        }
+                    },
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Details Header Layout",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Header Layout",
+                                subtitle = "Choose how the cover, title, and banner are arranged",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChimanewVisualOptionTile(
+                                    title = "Hero Banner",
+                                    subtitle = "Wide banner & cover",
+                                    isSelected = detailsPageLayout == 0,
+                                    onClick = { preferences.detailsPageLayout().set(0) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 76.dp,
+                                ) {
+                                    DetailsLayoutWireframe(layout = 0)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Centered Cover",
+                                    subtitle = "Large solo cover, no banner",
+                                    isSelected = detailsPageLayout == 3,
+                                    onClick = { preferences.detailsPageLayout().set(3) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 76.dp,
+                                ) {
+                                    DetailsLayoutWireframe(layout = 3)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChimanewVisualOptionTile(
+                                    title = "Stacked Banner",
+                                    subtitle = "Banner above cover",
+                                    isSelected = detailsPageLayout == 1,
+                                    onClick = { preferences.detailsPageLayout().set(1) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 76.dp,
+                                ) {
+                                    DetailsLayoutWireframe(layout = 1)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Classic Split",
+                                    subtitle = "Side-by-side layout",
+                                    isSelected = detailsPageLayout == 2,
+                                    onClick = { preferences.detailsPageLayout().set(2) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 76.dp,
+                                ) {
+                                    DetailsLayoutWireframe(layout = 2)
+                                }
+                            }
+                        }
+                    },
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.detailsBackdropArtwork(),
+                        entries = persistentMapOf(
+                            0 to "Wide HD Banner",
+                            1 to "HD Poster",
+                            2 to "Library Cover",
+                            3 to "No Banner",
+                        ),
+                        title = "Header Banner Artwork",
+                        subtitle = "%s",
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = preferences.detailsAllowCoverFallback(),
+                        title = "Fallback to Cover When No Banner Exists",
+                        subtitle = "Softly blur the cover behind the header when no wide banner is available",
+                    ),
+                ),
+            ),
+            Preference.PreferenceGroup(
+                title = "Home Poster Cards",
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Poster Size Presets",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Shelf Poster Size",
+                                subtitle = "Pick a preset or fine-tune corners and depth below",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChimanewVisualOptionTile(
+                                    title = "Compact",
+                                    isSelected = posterState.widthDp <= 108,
+                                    onClick = { PosterCardStyleRepository.setWidthDp(100) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 54.dp,
+                                ) {
+                                    PosterSizeWireframe(cardCount = 4)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Balanced",
+                                    isSelected = posterState.widthDp in 109..136,
+                                    onClick = { PosterCardStyleRepository.setWidthDp(126) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 54.dp,
+                                ) {
+                                    PosterSizeWireframe(cardCount = 3)
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Large",
+                                    isSelected = posterState.widthDp > 136,
+                                    onClick = { PosterCardStyleRepository.setWidthDp(152) },
+                                    modifier = Modifier.weight(1f),
+                                    previewHeight = 54.dp,
+                                ) {
+                                    PosterSizeWireframe(cardCount = 2)
+                                }
+                            }
+                        }
+                    },
                     Preference.PreferenceItem.TextPreference(
-                        title = "Poster Customization & Sizing",
-                        subtitle = "Width: ${posterState.widthDp}dp, Corners: ${posterState.cornerRadiusDp}dp, Shadows & Elevation",
+                        title = "Fine-Tune Posters, Corners & Shadows",
+                        subtitle = "$posterSizeLabel posters • $cornerStyleLabel",
                         onClick = { navigator.push(PosterCustomizationSettingsScreen()) },
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showProgressBars(),
                         title = stringResource(MR.strings.pref_nuvio_show_progress),
-                        subtitle = "Display colored reading progress bars below cards",
+                        subtitle = "Show reading progress strip along the bottom of cards",
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showUnreadBadges(),
                         title = stringResource(MR.strings.pref_nuvio_show_unread_badge),
-                        subtitle = "Display unread/unseen chapter counts on poster corners",
+                        subtitle = "Show unread chapter or episode counts on poster corners",
                     ),
                 ),
             ),
             Preference.PreferenceGroup(
-                title = "Ambient Effects & Navigation",
+                title = "Navigation & Motion",
                 preferenceItems = persistentListOf(
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.ambientCanvasStyle(),
-                        entries = persistentMapOf(
-                            0 to stringResource(MR.strings.pref_chimanew_artwork_ambient_cinematic_blur),
-                            1 to stringResource(MR.strings.pref_chimanew_artwork_ambient_palette_mesh),
-                            2 to stringResource(MR.strings.pref_chimanew_artwork_ambient_hybrid_texture),
-                        ),
-                        title = stringResource(MR.strings.pref_chimanew_artwork_ambient_style),
-                        subtitle = stringResource(MR.strings.pref_chimanew_artwork_ambient_style_summary),
-                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.navbarAutoHideOnScroll(),
                         title = stringResource(MR.strings.pref_chimanew_navbar_autohide),
                         subtitle = stringResource(MR.strings.pref_chimanew_navbar_autohide_summary),
-                    ),
-                ),
-            ),
-            Preference.PreferenceGroup(
-                title = "Details Backdrop & Header",
-                preferenceItems = persistentListOf(
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.detailsBackgroundMode(),
-                        entries = persistentMapOf(
-                            0 to "Cinematic Blur (Full-Screen Blurred Artwork)",
-                            1 to "Ambient Glow (Cover Color Aura)",
-                            2 to "Solid Theme Background",
-                        ),
-                        title = "Details Page Background",
-                        subtitle = "%s",
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.detailsBackdropArtwork(),
-                        entries = persistentMapOf(
-                            0 to "Authentic HD Banner",
-                            1 to "HD Poster",
-                            2 to "Library Cover",
-                            3 to "Disabled (No Banner)",
-                        ),
-                        title = "Backdrop Artwork Source",
-                        subtitle = "%s",
-                    ),
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = preferences.detailsAllowCoverFallback(),
-                        title = "Allow Cover Fallback for Details Banner",
-                        subtitle = "When no HD banner exists, blur/crop library cover behind details header. When disabled, header remains clean without banner fallback.",
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.detailsPageLayout(),
-                        entries = persistentMapOf(
-                            0 to stringResource(MR.strings.pref_chimanew_details_page_layout_nuvio),
-                            1 to stringResource(MR.strings.pref_chimanew_details_page_layout_stack),
-                            2 to stringResource(MR.strings.pref_chimanew_details_page_layout_vignette),
-                            3 to "Centered Cover (No Wide Banner)",
-                        ),
-                        title = stringResource(MR.strings.pref_chimanew_details_page_layout),
-                        subtitle = stringResource(MR.strings.pref_chimanew_details_page_layout_summary),
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.detailsBackdropScale(),
-                        entries = persistentMapOf(
-                            0 to stringResource(MR.strings.pref_chimanew_details_backdrop_scale_card),
-                            1 to stringResource(MR.strings.pref_chimanew_details_backdrop_scale_vignette),
-                            2 to stringResource(MR.strings.pref_chimanew_details_backdrop_scale_crop),
-                            3 to stringResource(MR.strings.pref_chimanew_details_backdrop_scale_natural),
-                        ),
-                        title = stringResource(MR.strings.pref_chimanew_details_backdrop_scale),
-                        subtitle = stringResource(MR.strings.pref_chimanew_details_backdrop_scale_summary),
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.detailsBackdropStyle(),
-                        entries = persistentMapOf(
-                            0 to stringResource(MR.strings.pref_chimanew_details_backdrop_style_fade),
-                            1 to stringResource(MR.strings.pref_chimanew_details_backdrop_style_blur),
-                            2 to stringResource(MR.strings.pref_chimanew_details_backdrop_style_crisp),
-                            3 to stringResource(MR.strings.pref_chimanew_details_backdrop_style_local),
-                        ),
-                        title = stringResource(MR.strings.pref_chimanew_details_backdrop_style),
                     ),
                 ),
             ),

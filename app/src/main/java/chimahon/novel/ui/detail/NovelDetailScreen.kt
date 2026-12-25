@@ -11,7 +11,10 @@ import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_NOVEL
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
 import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBackdropState
+import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberCoverDominantColor
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.util.system.toast
 import logcat.LogPriority
@@ -64,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -354,15 +358,21 @@ data class NovelDetailScreen(
                 val isFirstItemVisible by remember {
                     derivedStateOf { chapterListState.firstVisibleItemIndex == 0 }
                 }
-                val isFirstItemScrolled by remember {
-                    derivedStateOf { chapterListState.firstVisibleItemScrollOffset > 0 }
+                val topBarScrollProgress by remember {
+                    derivedStateOf {
+                        if (chapterListState.firstVisibleItemIndex > 0) {
+                            1f
+                        } else {
+                            ((chapterListState.firstVisibleItemScrollOffset - 80f) / 160f).coerceIn(0f, 1f)
+                        }
+                    }
                 }
                 val titleAlpha by animateFloatAsState(
                     if (!isFirstItemVisible) 1f else 0f,
                     label = "Top Bar Title",
                 )
                 val backgroundAlpha by animateFloatAsState(
-                    if (!isFirstItemVisible || isFirstItemScrolled) 1f else 0f,
+                    topBarScrollProgress,
                     label = "Top Bar Background",
                 )
                 EntryToolbar(
@@ -865,9 +875,14 @@ private fun NovelDetailsCinematicBackgroundContainer(
                 cacheKey = backdropKey,
                 enabled = backdropModel != null,
             )
-            Box(modifier = Modifier.fillMaxSize()) {
-                ArtworkBackdrop(image = blurredImage)
-                content(Color.Transparent)
+            val backdropState = remember(blurredImage) {
+                DetailsBackdropState(mode = 0, blurredImage = blurredImage)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ArtworkBackdrop(image = blurredImage)
+                    content(Color.Transparent)
+                }
             }
         }
         1 -> {
@@ -877,16 +892,25 @@ private fun NovelDetailsCinematicBackgroundContainer(
                 else -> null
             }
             val coverKey = (coverModel as? String) ?: "novel_cover_${novel.id}"
-            CoverGlowBox(
-                model = coverModel,
-                cacheKey = coverKey,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                content(Color.Transparent)
+            val dominantColor = rememberCoverDominantColor(model = coverModel, cacheKey = coverKey)
+            val backdropState = remember(dominantColor) {
+                DetailsBackdropState(mode = 1, dominantColor = dominantColor)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                CoverGlowBox(
+                    model = coverModel,
+                    cacheKey = coverKey,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    content(Color.Transparent)
+                }
             }
         }
         else -> {
-            content(MaterialTheme.colorScheme.background)
+            val solidState = remember { DetailsBackdropState(mode = 2) }
+            CompositionLocalProvider(LocalDetailsBackdropState provides solidState) {
+                content(MaterialTheme.colorScheme.background)
+            }
         }
     }
 }

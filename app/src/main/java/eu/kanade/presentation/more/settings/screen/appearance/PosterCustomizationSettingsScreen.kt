@@ -160,8 +160,19 @@ class PosterCustomizationSettingsScreen : Screen() {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
+                val sizeName = when {
+                    posterState.widthDp <= 108 -> "Compact"
+                    posterState.widthDp <= 136 -> "Balanced"
+                    posterState.widthDp <= 162 -> "Large"
+                    else -> "Extra Large"
+                }
+                val cornerName = when {
+                    posterState.cornerRadiusDp <= 4 -> "Sharp corners"
+                    posterState.cornerRadiusDp <= 12 -> "Rounded corners"
+                    else -> "Soft pill corners"
+                }
                 Text(
-                    text = "${posterState.widthDp} dp × ${posterState.heightDp} dp • ${posterState.cornerRadiusDp} dp radius",
+                    text = "$sizeName • $cornerName",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

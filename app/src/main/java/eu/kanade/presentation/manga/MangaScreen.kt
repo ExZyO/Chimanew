@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastMap
+import cafe.adriel.voyager.navigator.LocalNavigator
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import eu.kanade.domain.source.service.SourcePreferences
@@ -103,8 +105,13 @@ import eu.kanade.tachiyomi.source.online.all.Pururin
 import eu.kanade.tachiyomi.source.online.english.EightMuses
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBackdropState
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsHeaderSwipeBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberCoverDominantColor
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaScreenModel
@@ -510,15 +517,21 @@ private fun MangaScreenSmallImpl(
             val isFirstItemVisible by remember {
                 derivedStateOf { chapterListState.firstVisibleItemIndex == 0 }
             }
-            val isFirstItemScrolled by remember {
-                derivedStateOf { chapterListState.firstVisibleItemScrollOffset > 0 }
+            val topBarScrollProgress by remember {
+                derivedStateOf {
+                    if (chapterListState.firstVisibleItemIndex > 0) {
+                        1f
+                    } else {
+                        ((chapterListState.firstVisibleItemScrollOffset - 80f) / 160f).coerceIn(0f, 1f)
+                    }
+                }
             }
             val titleAlpha by animateFloatAsState(
                 if (!isFirstItemVisible) 1f else 0f,
                 label = "Top Bar Title",
             )
             val backgroundAlpha by animateFloatAsState(
-                if (!isFirstItemVisible || isFirstItemScrolled) 1f else 0f,
+                topBarScrollProgress,
                 label = "Top Bar Background",
             )
             MangaToolbar(
@@ -668,26 +681,45 @@ private fun MangaScreenSmallImpl(
                         key = "${MangaScreenItem.INFO_BOX}_${state.manga.id}",
                         contentType = MangaScreenItem.INFO_BOX,
                     ) {
-                        key(state.manga.id) {
-                            MangaInfoBox(
-                                isTabletUi = false,
-                                appBarPadding = topPadding,
-                                manga = state.manga,
-                                sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
-                                isStubSource = remember { state.source is StubSource },
-                                // KMK -->
-                                isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
-                                // KMK <--
-                                onCoverClick = onCoverClicked,
-                                doSearch = onSearch,
-                                // KMK -->
-                                librarySearch = librarySearch,
-                                onSourceClick = onSourceClick,
-                                onCoverLoaded = onCoverLoaded,
-                                coverRatio = coverRatio,
-                                // KMK <--
-                                readingTime = readingTime,
-                            )
+                        val nav = LocalNavigator.current
+                        val (prevMangaId, nextMangaId) = remember(state.manga.id) {
+                            ChimanewDetailsNavigationContext.adjacentManga(state.manga.id)
+                        }
+                        DetailsHeaderSwipeBox(
+                            hasPrevious = prevMangaId != null,
+                            hasNext = nextMangaId != null,
+                            onNavigatePrevious = {
+                                prevMangaId?.let { id ->
+                                    nav?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(id))
+                                }
+                            },
+                            onNavigateNext = {
+                                nextMangaId?.let { id ->
+                                    nav?.replace(eu.kanade.tachiyomi.ui.manga.MangaScreen(id))
+                                }
+                            },
+                        ) {
+                            key(state.manga.id) {
+                                MangaInfoBox(
+                                    isTabletUi = false,
+                                    appBarPadding = topPadding,
+                                    manga = state.manga,
+                                    sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
+                                    isStubSource = remember { state.source is StubSource },
+                                    // KMK -->
+                                    isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
+                                    // KMK <--
+                                    onCoverClick = onCoverClicked,
+                                    doSearch = onSearch,
+                                    // KMK -->
+                                    librarySearch = librarySearch,
+                                    onSourceClick = onSourceClick,
+                                    onCoverLoaded = onCoverLoaded,
+                                    coverRatio = coverRatio,
+                                    // KMK <--
+                                    readingTime = readingTime,
+                                )
+                            }
                         }
                     }
 
@@ -902,9 +934,14 @@ private fun DetailsCinematicBackgroundContainer(
                 cacheKey = backdropKey,
                 enabled = true,
             )
-            Box(modifier = Modifier.fillMaxSize()) {
-                ArtworkBackdrop(image = blurredImage)
-                content(Color.Transparent)
+            val backdropState = remember(blurredImage) {
+                DetailsBackdropState(mode = 0, blurredImage = blurredImage)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ArtworkBackdrop(image = blurredImage)
+                    content(Color.Transparent)
+                }
             }
         }
         1 -> {
@@ -915,16 +952,25 @@ private fun DetailsCinematicBackgroundContainer(
                 manga
             }
             val coverKey = (coverModel as? String) ?: "manga_cover_${manga.id}_${manga.coverLastModified}"
-            CoverGlowBox(
-                model = coverModel,
-                cacheKey = coverKey,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                content(Color.Transparent)
+            val dominantColor = rememberCoverDominantColor(model = coverModel, cacheKey = coverKey)
+            val backdropState = remember(dominantColor) {
+                DetailsBackdropState(mode = 1, dominantColor = dominantColor)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                CoverGlowBox(
+                    model = coverModel,
+                    cacheKey = coverKey,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    content(Color.Transparent)
+                }
             }
         }
         else -> {
-            content(MaterialTheme.colorScheme.background)
+            val solidState = remember { DetailsBackdropState(mode = 2) }
+            CompositionLocalProvider(LocalDetailsBackdropState provides solidState) {
+                content(MaterialTheme.colorScheme.background)
+            }
         }
     }
 }

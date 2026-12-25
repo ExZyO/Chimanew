@@ -22,6 +22,8 @@ import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.appearance.AppCustomThemeColorPickerScreen
 import eu.kanade.presentation.more.settings.screen.appearance.AppLanguageScreen
+import eu.kanade.presentation.more.settings.screen.chimanew.SettingsNuvioAppearanceScreen
+import eu.kanade.presentation.more.settings.screen.chimanew.SettingsNuvioHeroScreen
 import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
 import eu.kanade.tachiyomi.util.system.toast
@@ -51,6 +53,7 @@ object SettingsAppearanceScreen : SearchableSettings {
 
         return listOf(
             getThemeGroup(uiPreferences = uiPreferences),
+            getVisualCustomizationGroup(),
             // KMK -->
             getMangaInfoThemeGroup(uiPreferences = uiPreferences),
             // KMK <--
@@ -59,6 +62,26 @@ object SettingsAppearanceScreen : SearchableSettings {
             getNavbarGroup(uiPreferences = uiPreferences),
             getForkGroup(uiPreferences = uiPreferences),
             // SY <--
+        )
+    }
+
+    @Composable
+    private fun getVisualCustomizationGroup(): Preference.PreferenceGroup {
+        val navigator = LocalNavigator.currentOrThrow
+        return Preference.PreferenceGroup(
+            title = "Visual Layout Studio",
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.TextPreference(
+                    title = "Details Page & Poster Visual Picker",
+                    subtitle = "Choose Details background, header layout, and shelf poster size visually",
+                    onClick = { navigator.push(SettingsNuvioAppearanceScreen) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Home Hero Banner Visual Picker",
+                    subtitle = "Choose Hero banner height, style, blur softness, and auto-rotate visually",
+                    onClick = { navigator.push(SettingsNuvioHeroScreen) },
+                ),
+            ),
         )
     }
 

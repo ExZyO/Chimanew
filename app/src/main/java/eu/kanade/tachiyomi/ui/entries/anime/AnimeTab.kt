@@ -49,6 +49,7 @@ import eu.kanade.tachiyomi.ui.browse.animesource.globalsearch.GlobalAnimeSearchS
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.entries.anime.library.AnimeLibraryScreenModel
 import eu.kanade.tachiyomi.ui.entries.anime.library.AnimeLibrarySettingsScreenModel
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.library.LibraryModeTitleContent
 import eu.kanade.tachiyomi.ui.library.LibraryViewMode
@@ -258,7 +259,14 @@ fun Screen.AnimeLibraryPanel(
                     hasActiveFilters = state.hasActiveFilters,
                     showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                     onChangeCurrentPage = screenModel::updateActiveCategoryIndex,
-                    onAnimeClicked = { navigator.push(AnimeScreen(it)) },
+                    onAnimeClicked = { animeId ->
+                        val siblingIds = state.getAnimelibItemsByPage(state.coercedActiveCategoryIndex)
+                            .map { item -> item.libraryAnime.anime.id }
+                        if (siblingIds.isNotEmpty()) {
+                            ChimanewDetailsNavigationContext.setAnimeList(siblingIds)
+                        }
+                        navigator.push(AnimeScreen(animeId))
+                    },
                     onContinueWatchingClicked = { it: LibraryAnime ->
                         scope.launchIO {
                             val episode = screenModel.getNextUnseenEpisode(it.anime)

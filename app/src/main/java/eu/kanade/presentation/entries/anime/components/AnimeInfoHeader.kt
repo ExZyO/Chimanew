@@ -31,6 +31,8 @@ import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.components.applyBannerFramingZoom
 import eu.kanade.tachiyomi.ui.home.chimanew.components.computeHeroBannerBoundsPx
 import eu.kanade.tachiyomi.ui.home.chimanew.components.featherArtwork
+import eu.kanade.tachiyomi.ui.home.chimanew.components.featherCollapsedDescription
+import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.focusedAlignment
 import eu.kanade.tachiyomi.ui.home.chimanew.components.hasManualBannerFraming
 import eu.kanade.tachiyomi.ui.home.chimanew.components.manualBannerAlignment
@@ -311,6 +313,7 @@ fun AnimeInfoBox(
                         doSearch = doSearch,
                         coverRatio = coverRatio,
                         onCoverLoaded = onCoverLoaded,
+                        isSoloCover = isBannerDisabled || chosenArtworkModel == null,
                     )
                 } else {
                     AnimeAndSourceTitlesSmall(
@@ -615,6 +618,7 @@ private fun AnimeAndSourceTitlesNuvioHero(
     doSearch: (query: String, global: Boolean) -> Unit,
     coverRatio: MutableFloatState,
     onCoverLoaded: (DomainAnimeCover) -> Unit = {},
+    isSoloCover: Boolean = false,
 ) {
     val coverData = anime.asAnimeCover()
     val onCoverLoadedInternal = { _: DomainAnimeCover, result: AsyncImagePainter.State.Success ->
@@ -630,12 +634,14 @@ private fun AnimeAndSourceTitlesNuvioHero(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        val coverWidth = if (isSoloCover) 172.dp else 118.dp
+        val coverCorner = if (isSoloCover) 14.dp else 12.dp
         AnimeCover.Book(
             modifier = Modifier
-                .width(112.dp)
+                .width(coverWidth)
                 .aspectRatio(2f / 3f)
-                .shadow(16.dp, RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp)),
+                .shadow(if (isSoloCover) 22.dp else 16.dp, RoundedCornerShape(coverCorner))
+                .clip(RoundedCornerShape(coverCorner)),
             data = coverData,
             contentDescription = stringResource(MR.strings.manga_cover),
             onClick = onCoverClick,
@@ -873,6 +879,8 @@ private fun AnimeSummary(
     expanded: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val backdropState = LocalDetailsBackdropState.current
+    val useTransparentFade = backdropState.mode == 0 || backdropState.mode == 1
     val animProgress by animateFloatAsState(if (expanded) 1f else 0f)
     Layout(
         modifier = modifier.clipToBounds(),
@@ -887,18 +895,30 @@ private fun AnimeSummary(
                 MarkdownRender(content = expandedDescription)
             },
             {
-                SelectionContainer {
-                    MarkdownRender(
-                        content = if (expanded) expandedDescription else shrunkDescription,
-                        loadImages = expanded,
-                        modifier = Modifier.secondaryItemAlpha(),
-                    )
+                Box(
+                    modifier = if (useTransparentFade && !expanded) {
+                        Modifier.featherCollapsedDescription(fadeRatio = 0.45f)
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    SelectionContainer {
+                        MarkdownRender(
+                            content = if (expanded) expandedDescription else shrunkDescription,
+                            loadImages = expanded,
+                            modifier = Modifier.secondaryItemAlpha(),
+                        )
+                    }
                 }
             },
             {
                 val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
                 Box(
-                    modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
+                    modifier = if (useTransparentFade) {
+                        Modifier
+                    } else {
+                        Modifier.background(Brush.verticalGradient(colors = colors))
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
@@ -908,7 +928,11 @@ private fun AnimeSummary(
                             if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
                         ),
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
+                        modifier = if (useTransparentFade) {
+                            Modifier
+                        } else {
+                            Modifier.background(Brush.radialGradient(colors = colors.asReversed()))
+                        },
                     )
                 }
             },

@@ -881,21 +881,45 @@ object SettingsDataScreen : SearchableSettings {
     @Composable
     private fun getGoogleDrivePreferences(): List<Preference> {
         val context = LocalContext.current
-        val googleDriveSync = Injekt.get<GoogleDriveService>()
-        return listOf(
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(SYMR.strings.pref_google_drive_sign_in),
-                onClick = {
-                    try {
-                        val intent = googleDriveSync.getSignInIntent()
-                        context.startActivity(intent)
-                    } catch (e: Exception) {
-                        context.toast(e.message ?: "Error signing in to Google Drive")
-                    }
-                },
-            ),
-            getGoogleDrivePurge(),
-        )
+        val googleDriveSync = remember { Injekt.get<GoogleDriveService>() }
+        val syncPreferences = remember { Injekt.get<SyncPreferences>() }
+        val refreshToken by syncPreferences.googleDriveRefreshToken().collectAsState()
+        val isSignedIn = refreshToken.isNotBlank()
+        val isConfigured = remember(googleDriveSync) { googleDriveSync.isConfigured() }
+
+        return buildList {
+            add(
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(SYMR.strings.pref_google_drive_sign_in),
+                    subtitle = when {
+                        !isConfigured -> "Google Drive sign-in is not configured in this build"
+                        isSignedIn -> "Signed in — tap to switch account or refresh authorization"
+                        else -> "Not signed in — tap to connect your Google Drive account"
+                    },
+                    onClick = {
+                        try {
+                            val intent = googleDriveSync.getSignInIntent()
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            context.toast(e.message ?: "Error signing in to Google Drive")
+                        }
+                    },
+                ),
+            )
+            if (isSignedIn) {
+                add(
+                    Preference.PreferenceItem.TextPreference(
+                        title = "Sign out of Google Drive",
+                        subtitle = "Clear stored Google Drive credentials on this device",
+                        onClick = {
+                            googleDriveSync.signOut()
+                            context.toast("Signed out of Google Drive")
+                        },
+                    ),
+                )
+            }
+            add(getGoogleDrivePurge())
+        }
     }
 
     @Composable

@@ -1,11 +1,22 @@
 // EaZy Nuvio+ / Chimanew
 package eu.kanade.presentation.more.settings.screen.chimanew
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
@@ -58,18 +69,174 @@ object SettingsNuvioHeroScreen : SearchableSettings {
         val showHeroAnime by preferences.showHeroCarouselAnime().collectPrefAsState()
         val showHeroNovel by preferences.showHeroCarouselNovel().collectPrefAsState()
         val heroRequireSelectedArtwork by preferences.heroRequireSelectedArtwork().collectPrefAsState()
+        val heroHeightPreset by preferences.heroHeightPreset().collectPrefAsState()
+        val heroBannerBlurLevel by preferences.heroBannerBlurLevel().collectPrefAsState()
+        val activeHeroStyle by preferences.heroStyle().collectPrefAsState()
 
-        val styleEntries = persistentMapOf(
-            0 to "Ambient Glow",
-            1 to "Framed Poster Showcase",
-            2 to "Minimal Backdrop",
-            3 to "Cinematic Ambient Glow",
-            4 to "Glassmorphic Translucent",
-            5 to "Magazine Editorial",
-            6 to "Split Dual-Tone",
-        )
+        val styleItems = remember {
+            listOf(
+                0 to "Ambient Glow",
+                1 to "Framed Poster",
+                2 to "Minimal",
+                3 to "Cinematic Glow",
+                4 to "Glassmorphic",
+                5 to "Editorial",
+                6 to "Dual-Tone",
+            )
+        }
+        val styleEntries = remember(styleItems) { styleItems.toMap().toPersistentMap() }
 
         return listOf(
+            Preference.PreferenceGroup(
+                title = "Hero Visual Appearance",
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Hero Banner Size",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Hero Banner Height",
+                                subtitle = "Choose how much of the Home screen the hero banner fills",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChimanewVisualOptionTile(
+                                    title = "Compact",
+                                    subtitle = "More shelves visible",
+                                    isSelected = heroHeightPreset == "COMPACT",
+                                    onClick = { preferences.heroHeightPreset().set("COMPACT") },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    HeroHeightWireframe(preset = "COMPACT")
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Balanced",
+                                    subtitle = "Classic showcase",
+                                    isSelected = heroHeightPreset == "STANDARD",
+                                    onClick = { preferences.heroHeightPreset().set("STANDARD") },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    HeroHeightWireframe(preset = "STANDARD")
+                                }
+                                ChimanewVisualOptionTile(
+                                    title = "Tall Cinema",
+                                    subtitle = "Immersive full hero",
+                                    isSelected = heroHeightPreset == "TALL",
+                                    onClick = { preferences.heroHeightPreset().set("TALL") },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    HeroHeightWireframe(preset = "TALL")
+                                }
+                            }
+                        }
+                    },
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Hero Visual Style",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Hero Banner Style",
+                                subtitle = "Tap a style to apply across your Home hero banner",
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(styleItems) { (id, label) ->
+                                    ChimanewVisualOptionTile(
+                                        title = label,
+                                        isSelected = activeHeroStyle == id,
+                                        onClick = {
+                                            preferences.heroStyle().set(id)
+                                            preferences.heroStyleAnime().set(id)
+                                            preferences.heroStyleNovel().set(id)
+                                        },
+                                        modifier = Modifier.width(126.dp),
+                                        previewHeight = 64.dp,
+                                    ) {
+                                        HeroStyleWireframe(style = id)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Preference.PreferenceItem.CustomPreference(
+                        title = "Hero Banner Blur",
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        ) {
+                            VisualOptionSectionHeader(
+                                title = "Backdrop Softness",
+                                subtitle = "Soften busy banners behind titles and action buttons",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(
+                                    0 to "Crisp",
+                                    1 to "Subtle",
+                                    2 to "Medium",
+                                    3 to "Heavy",
+                                ).forEach { (level, label) ->
+                                    ChimanewVisualOptionTile(
+                                        title = label,
+                                        isSelected = heroBannerBlurLevel == level,
+                                        onClick = { preferences.heroBannerBlurLevel().set(level) },
+                                        modifier = Modifier.weight(1f),
+                                        previewHeight = 46.dp,
+                                    ) {
+                                        HeroBlurWireframe(level = level)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ),
+            ),
+            Preference.PreferenceGroup(
+                title = "Motion & Auto-Rotate",
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = preferences.heroSmartFraming(),
+                        title = "Smart Auto-Framing",
+                        subtitle = "Automatically focus wide banners on the main subject when no custom crop is set",
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = preferences.heroAutoRotate(),
+                        title = "Auto-Rotate Slides",
+                        subtitle = "Automatically cycle featured banners while visible on screen",
+                    ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.heroAutoRotateSeconds(),
+                        entries = persistentMapOf(
+                            4 to "Every 4 seconds",
+                            6 to "Every 6 seconds",
+                            9 to "Every 9 seconds",
+                            12 to "Every 12 seconds",
+                        ),
+                        title = "Rotation Speed",
+                        subtitle = "%s",
+                    ),
+                ),
+            ),
             Preference.PreferenceGroup(
                 title = "Home Media Switcher",
                 preferenceItems = persistentListOf(
@@ -80,23 +247,23 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                             1 to "Anime",
                             2 to "Light Novels",
                         ),
-                        title = "Active Media Feed",
-                        subtitle = "Select which media library is active by default on the Home screen",
+                        title = "Default Home Feed",
+                        subtitle = "%s",
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.enableAnimeModule(),
-                        title = "Enable Anime Feed",
-                        subtitle = "Show Anime tab in Home Media Switcher",
+                        title = "Show Anime Feed",
+                        subtitle = "Include Anime in the Home switcher",
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.enableNovelModule(),
-                        title = "Enable Novel Feed",
-                        subtitle = "Show Novels tab in Home Media Switcher",
+                        title = "Show Novels Feed",
+                        subtitle = "Include Light Novels in the Home switcher",
                     ),
                 ),
             ),
             Preference.PreferenceGroup(
-                title = "Manga Hero Banner",
+                title = "Featured Manga Hero",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showHeroCarousel(),
@@ -109,8 +276,8 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                             0 to stringResource(MR.strings.pref_nuvio_hero_source_history),
                             1 to stringResource(MR.strings.pref_nuvio_hero_source_favorites),
                             2 to stringResource(MR.strings.pref_nuvio_hero_source_trackers),
-                            3 to "Trending Manga (AniList Discovery)",
-                            4 to "Trending Manhwa (AniList Discovery)",
+                            3 to "Trending Manga (AniList)",
+                            4 to "Trending Manhwa (AniList)",
                         ),
                         title = stringResource(MR.strings.pref_nuvio_hero_source),
                         subtitle = "%s",
@@ -119,7 +286,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.heroStyle(),
                         entries = styleEntries,
-                        title = "Manga Hero Visual Style",
+                        title = "Manga Style Override",
                         subtitle = "%s",
                         enabled = showHeroManga,
                     ),
@@ -146,12 +313,12 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                 ),
             ),
             Preference.PreferenceGroup(
-                title = "Anime Hero Banner",
+                title = "Featured Anime Hero",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showHeroCarouselAnime(),
                         title = "Show Anime Hero Banner",
-                        subtitle = "Display featured anime in a hero banner",
+                        subtitle = "Display featured anime at the top of the Anime Home feed",
                     ),
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.heroSourceAnime(),
@@ -159,7 +326,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                             0 to "Continue Watching (History)",
                             1 to "Anime Categories",
                             2 to "Tracker Statuses",
-                            3 to "Trending Anime (AniList Discovery)",
+                            3 to "Trending Anime (AniList)",
                         ),
                         title = "Anime Hero Source",
                         subtitle = "%s",
@@ -168,7 +335,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.heroStyleAnime(),
                         entries = styleEntries,
-                        title = "Anime Hero Visual Style",
+                        title = "Anime Style Override",
                         subtitle = "%s",
                         enabled = showHeroAnime,
                     ),
@@ -195,12 +362,12 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                 ),
             ),
             Preference.PreferenceGroup(
-                title = "Novel Hero Banner",
+                title = "Featured Novel Hero",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showHeroCarouselNovel(),
                         title = "Show Novel Hero Banner",
-                        subtitle = "Display featured light novels in a hero banner",
+                        subtitle = "Display featured light novels at the top of the Novels Home feed",
                     ),
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.heroSourceNovel(),
@@ -208,7 +375,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                             0 to "Continue Reading (History)",
                             1 to "Novel Categories",
                             2 to "Library Novels",
-                            3 to "Trending Light Novels (AniList Discovery)",
+                            3 to "Trending Light Novels (AniList)",
                         ),
                         title = "Novel Hero Source",
                         subtitle = "%s",
@@ -217,7 +384,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.heroStyleNovel(),
                         entries = styleEntries,
-                        title = "Novel Hero Visual Style",
+                        title = "Novel Style Override",
                         subtitle = "%s",
                         enabled = showHeroNovel,
                     ),
@@ -231,64 +398,17 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                 ),
             ),
             Preference.PreferenceGroup(
-                title = "Hero Size, Motion & Auto-Rotate",
-                preferenceItems = persistentListOf(
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.heroHeightPreset(),
-                        entries = persistentMapOf(
-                            "COMPACT" to "Compact (340dp)",
-                            "STANDARD" to "Standard (412dp)",
-                            "TALL" to "Tall Cinema (472dp)",
-                        ),
-                        title = "Hero Banner Height",
-                        subtitle = "%s",
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.heroBannerBlurLevel(),
-                        entries = persistentMapOf(
-                            0 to "Off (Crisp)",
-                            1 to "Subtle Blur (6dp)",
-                            2 to "Medium Blur (14dp)",
-                            3 to "Heavy Blur (24dp)",
-                        ),
-                        title = "Wide Hero Banner Blur",
-                        subtitle = "%s",
-                    ),
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = preferences.heroSmartFraming(),
-                        title = "Smart Auto-Framing",
-                        subtitle = "Automatically center wide banners on the main subject when no custom reposition is set",
-                    ),
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = preferences.heroAutoRotate(),
-                        title = "Auto-Rotate Hero Slides",
-                        subtitle = "Automatically cycle featured banners while the hero is visible on screen",
-                    ),
-                    Preference.PreferenceItem.ListPreference(
-                        preference = preferences.heroAutoRotateSeconds(),
-                        entries = persistentMapOf(
-                            4 to "Every 4 seconds",
-                            6 to "Every 6 seconds",
-                            9 to "Every 9 seconds",
-                            12 to "Every 12 seconds",
-                        ),
-                        title = "Auto-Rotate Interval",
-                        subtitle = "%s",
-                    ),
-                ),
-            ),
-            Preference.PreferenceGroup(
-                title = "Hero Artwork & Fallback Rules",
+                title = "Artwork Fallback Rules",
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.heroAllowCroppedFallback(),
-                        title = "Allow Cropped Cover Fallback in Hero",
-                        subtitle = "When an entry has no landscape banner, crop and blur its portrait cover for the Hero banner. When disabled, uses clean procedural canvas.",
+                        title = "Allow Cover Fallback in Hero",
+                        subtitle = "When an entry has no wide banner, crop and softly blur its cover instead of using an ambient canvas",
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.heroRequireSelectedArtwork(),
-                        title = "Strict Artwork Requirements",
-                        subtitle = "Only display entries in the Hero carousel that have verified high-resolution artwork",
+                        title = "Strict High-Res Artwork Only",
+                        subtitle = "Only feature entries that have verified high-resolution artwork",
                     ),
                     Preference.PreferenceItem.MultiSelectListPreference(
                         preference = preferences.heroStrictArtworkRequirements(),
@@ -297,7 +417,7 @@ object SettingsNuvioHeroScreen : SearchableSettings {
                             "cover" to "Require High-Res Cover / Poster",
                         ),
                         title = "Required Artwork Assets",
-                        subtitle = "Select which artwork elements must be present for an item to appear in Hero",
+                        subtitle = "Choose which artwork must be available to appear in Hero",
                         enabled = heroRequireSelectedArtwork,
                     ),
                 ),

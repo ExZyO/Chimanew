@@ -81,6 +81,8 @@ import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.components.applyBannerFramingZoom
 import eu.kanade.tachiyomi.ui.home.chimanew.components.computeHeroBannerBoundsPx
 import eu.kanade.tachiyomi.ui.home.chimanew.components.featherArtwork
+import eu.kanade.tachiyomi.ui.home.chimanew.components.featherCollapsedDescription
+import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.focusedAlignment
 import eu.kanade.tachiyomi.ui.home.chimanew.components.hasManualBannerFraming
 import eu.kanade.tachiyomi.ui.home.chimanew.components.manualBannerAlignment
@@ -740,6 +742,7 @@ fun MangaInfoBox(
                             modifier = Modifier
                                 .matchParentSize()
                                 .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
+                                .then(if (hasTransparentCanvas) Modifier.featherArtwork(startYRatio = 0.50f) else Modifier)
                                 .alpha(backdropAlpha),
                         )
                     }
@@ -757,34 +760,36 @@ fun MangaInfoBox(
                             ),
                         )
 
-                        val effectiveBannerHeight: Float = if (bannerAspectRatio > 0f) {
-                            size.width / bannerAspectRatio
-                        } else {
-                            size.height * 0.70f
-                        }
+                        if (!hasTransparentCanvas) {
+                            val effectiveBannerHeight: Float = if (bannerAspectRatio > 0f) {
+                                size.width / bannerAspectRatio
+                            } else {
+                                size.height * 0.70f
+                            }
 
-                        val fadeStart: Float = (effectiveBannerHeight * 0.35f).coerceAtLeast(40f)
-                        val fadeEnd: Float = effectiveBannerHeight.coerceAtMost(size.height)
+                            val fadeStart: Float = (effectiveBannerHeight * 0.35f).coerceAtLeast(40f)
+                            val fadeEnd: Float = effectiveBannerHeight.coerceAtMost(size.height)
 
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    backgroundColor.copy(alpha = 0.30f),
-                                    backgroundColor.copy(alpha = 0.75f),
-                                    backgroundColor,
-                                ),
-                                startY = fadeStart,
-                                endY = fadeEnd,
-                            ),
-                        )
-
-                        if (fadeEnd < size.height) {
                             drawRect(
-                                color = backgroundColor,
-                                topLeft = Offset(0f, fadeEnd),
-                                size = Size(size.width, size.height - fadeEnd),
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        backgroundColor.copy(alpha = 0.30f),
+                                        backgroundColor.copy(alpha = 0.75f),
+                                        backgroundColor,
+                                    ),
+                                    startY = fadeStart,
+                                    endY = fadeEnd,
+                                ),
                             )
+
+                            if (fadeEnd < size.height) {
+                                drawRect(
+                                    color = backgroundColor,
+                                    topLeft = Offset(0f, fadeEnd),
+                                    size = Size(size.width, size.height - fadeEnd),
+                                )
+                            }
                         }
                     }
                 }
@@ -878,6 +883,7 @@ fun MangaInfoBox(
                             coverRatio = coverRatio,
                             communityRatings = effectiveRatings,
                             communityRatingFormat = communityRatingFormat,
+                            isSoloCover = isBannerDisabled || effectiveArtworkModel == null,
                         )
                     }
                     1 -> {
@@ -1315,6 +1321,7 @@ private fun MangaAndSourceTitlesNuvioHero(
     coverRatio: MutableFloatState,
     communityRatings: List<CommunityRating> = emptyList(),
     communityRatingFormat: Int = 0,
+    isSoloCover: Boolean = false,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -1355,13 +1362,15 @@ private fun MangaAndSourceTitlesNuvioHero(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Portrait Book Cover (official Nuvio Mobile book styling)
+        // Portrait Book Cover (bigger & prominent when alone with no wide banner)
+        val coverWidth = if (isSoloCover) 172.dp else 118.dp
+        val coverCorner = if (isSoloCover) 14.dp else 12.dp
         MangaCover.Book(
             modifier = Modifier
-                .width(112.dp)
+                .width(coverWidth)
                 .aspectRatio(2f / 3f)
-                .shadow(16.dp, RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp)),
+                .shadow(if (isSoloCover) 22.dp else 16.dp, RoundedCornerShape(coverCorner))
+                .clip(RoundedCornerShape(coverCorner)),
             data = ImageRequest.Builder(LocalContext.current)
                 .data(coverModel)
                 .crossfade(true)
@@ -1706,6 +1715,7 @@ private fun ColumnScope.MangaContentInfo(
     // KMK <--
     communityRatings: List<CommunityRating> = emptyList(),
     communityRatingFormat: Int = 0,
+    isSoloCover: Boolean = false,
 ) {
     val context = LocalContext.current
     // KMK -->
@@ -1982,6 +1992,8 @@ private fun MangaSummary(
 ) {
     val preferences = remember { Injekt.get<UiPreferences>() }
     val loadImages = remember { preferences.imagesInDescription().get() }
+    val backdropState = LocalDetailsBackdropState.current
+    val useTransparentFade = backdropState.mode == 0 || backdropState.mode == 1
     val animProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         label = "summary",
@@ -2002,9 +2014,17 @@ private fun MangaSummary(
             {
                 // actual: the actual displayed content
                 Column(
-                    modifier = Modifier.onSizeChanged { size ->
-                        infoHeight = size.height
-                    },
+                    modifier = Modifier
+                        .onSizeChanged { size ->
+                            infoHeight = size.height
+                        }
+                        .then(
+                            if (useTransparentFade && !expanded) {
+                                Modifier.featherCollapsedDescription(fadeRatio = 0.45f)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     MangaNotesSection(
                         content = notes,
@@ -2025,10 +2045,14 @@ private fun MangaSummary(
                 }
             },
             {
-                // scrim
+                // scrim (transparent alpha fade when over Cinematic Blur / Ambient Glow — zero black box!)
                 val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
                 Box(
-                    modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
+                    modifier = if (useTransparentFade) {
+                        Modifier
+                    } else {
+                        Modifier.background(Brush.verticalGradient(colors = colors))
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
@@ -2040,7 +2064,11 @@ private fun MangaSummary(
                         // KMK -->
                         tint = MaterialTheme.colorScheme.primary, // KMK: onBackground
                         // KMK <--
-                        modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
+                        modifier = if (useTransparentFade) {
+                            Modifier
+                        } else {
+                            Modifier.background(Brush.radialGradient(colors = colors.asReversed()))
+                        },
                     )
                 }
             },

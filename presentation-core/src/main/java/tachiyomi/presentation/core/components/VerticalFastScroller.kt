@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -186,12 +187,13 @@ fun VerticalFastScroller(
                     }
             }
 
+            val touchVerticalPadPx = with(LocalDensity.current) { ThumbTouchVerticalPadding.roundToPx() }
             Box(
+                contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier
-                    .offset { IntOffset(0, thumbOffsetY.roundToInt()) }
+                    .offset { IntOffset(0, thumbOffsetY.roundToInt() - touchVerticalPadPx) }
                     .then(
-                        // Recompose opts
-                        if (isThumbVisible && !listState.isScrollInProgress) {
+                        if (isThumbVisible || isThumbDragged) {
                             Modifier.draggable(
                                 interactionSource = dragInteractionSource,
                                 orientation = Orientation.Vertical,
@@ -208,20 +210,24 @@ fun VerticalFastScroller(
                         },
                     )
                     .then(
-                        // Exclude thumb from gesture area only when needed
-                        if (isThumbVisible && !isThumbDragged && !listState.isScrollInProgress) {
+                        if (isThumbVisible || isThumbDragged) {
                             Modifier.systemGestureExclusion()
                         } else {
                             Modifier
                         },
                     )
-                    .height(ThumbLength)
-                    .padding(horizontal = 8.dp)
-                    .padding(end = endContentPadding)
-                    .width(ThumbThickness)
-                    .alpha(alpha.value)
-                    .background(color = thumbColor, shape = ThumbShape),
-            )
+                    .width(ThumbTouchWidth + endContentPadding)
+                    .height(ThumbLength + ThumbTouchVerticalPadding * 2)
+                    .padding(end = 4.dp + endContentPadding),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(ThumbLength)
+                        .width(if (isThumbDragged) ThumbDraggedThickness else ThumbThickness)
+                        .alpha(alpha.value)
+                        .background(color = thumbColor, shape = ThumbShape),
+                )
+            }
         }.map { it.measure(scrollerConstraints) }
         val scrollerWidth = scrollerPlaceable.fastMaxBy { it.width }?.width ?: 0
 
@@ -376,12 +382,13 @@ fun VerticalGridFastScroller(
                     }
             }
 
+            val touchVerticalPadPx = with(LocalDensity.current) { ThumbTouchVerticalPadding.roundToPx() }
             Box(
+                contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier
-                    .offset { IntOffset(0, thumbOffsetY.roundToInt()) }
+                    .offset { IntOffset(0, thumbOffsetY.roundToInt() - touchVerticalPadPx) }
                     .then(
-                        // Recompose opts
-                        if (isThumbVisible && !state.isScrollInProgress) {
+                        if (isThumbVisible || isThumbDragged) {
                             Modifier.draggable(
                                 interactionSource = dragInteractionSource,
                                 orientation = Orientation.Vertical,
@@ -398,19 +405,24 @@ fun VerticalGridFastScroller(
                         },
                     )
                     .then(
-                        // Exclude thumb from gesture area only when needed
-                        if (isThumbVisible && !isThumbDragged && !state.isScrollInProgress) {
+                        if (isThumbVisible || isThumbDragged) {
                             Modifier.systemGestureExclusion()
                         } else {
                             Modifier
                         },
                     )
-                    .height(ThumbLength)
-                    .padding(end = endContentPadding)
-                    .width(ThumbThickness)
-                    .alpha(alpha.value)
-                    .background(color = thumbColor, shape = ThumbShape),
-            )
+                    .width(ThumbTouchWidth + endContentPadding)
+                    .height(ThumbLength + ThumbTouchVerticalPadding * 2)
+                    .padding(end = 4.dp + endContentPadding),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(ThumbLength)
+                        .width(if (isThumbDragged) ThumbDraggedThickness else ThumbThickness)
+                        .alpha(alpha.value)
+                        .background(color = thumbColor, shape = ThumbShape),
+                )
+            }
         }.map { it.measure(scrollerConstraints) }
         val scrollerWidth = scrollerPlaceable.fastMaxBy { it.width }?.width ?: 0
 
@@ -460,10 +472,13 @@ object Scroller {
     const val STICKY_HEADER_KEY_PREFIX = "sticky:"
 }
 
-private val ThumbLength = 48.dp
-private val ThumbThickness = 12.dp
-private val ThumbShape = RoundedCornerShape(ThumbThickness / 2)
-private val ScrollBarVisibilityDurationMillis = 2000L
+private val ThumbLength = 52.dp
+private val ThumbThickness = 10.dp
+private val ThumbDraggedThickness = 14.dp
+private val ThumbTouchWidth = 44.dp
+private val ThumbTouchVerticalPadding = 12.dp
+private val ThumbShape = RoundedCornerShape(ThumbDraggedThickness / 2)
+private val ScrollBarVisibilityDurationMillis = 2600L
 private val ImmediateFadeOutAnimationSpec = tween<Float>(
     durationMillis = ViewConfiguration.getScrollBarFadeDuration(),
 )

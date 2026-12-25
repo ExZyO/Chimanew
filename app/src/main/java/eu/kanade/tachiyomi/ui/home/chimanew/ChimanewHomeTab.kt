@@ -104,6 +104,7 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen
 import eu.kanade.tachiyomi.ui.entries.anime.track.AnimeTrackInfoDialogHomeScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioHeroSection
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioMangaShelf
 import eu.kanade.tachiyomi.ui.home.chimanew.components.NuvioQuickTrackerSheet
@@ -234,10 +235,22 @@ data object ChimanewHomeTab : Tab {
                     MEDIA_TYPE_NOVEL -> navigator.push(GlobalNovelSearchScreen(item.title))
                     else -> navigator.push(GlobalSearchScreen(item.title))
                 }
-            } else when (item.mediaType) {
-                MEDIA_TYPE_ANIME -> navigator.push(AnimeScreen(item.mangaId))
-                MEDIA_TYPE_NOVEL -> screenModel.openNovelDetails(item.mangaId) { navigator.push(it) }
-                else -> navigator.push(MangaScreen(item.mangaId))
+            } else {
+                val allHomeIds = (state.heroItems + state.shelves.flatMap { it.items })
+                    .filter { !it.isDiscovery && it.mediaType == item.mediaType }
+                    .map { it.mangaId }
+                    .distinct()
+                when (item.mediaType) {
+                    MEDIA_TYPE_ANIME -> {
+                        ChimanewDetailsNavigationContext.setAnimeList(allHomeIds)
+                        navigator.push(AnimeScreen(item.mangaId))
+                    }
+                    MEDIA_TYPE_NOVEL -> screenModel.openNovelDetails(item.mangaId) { navigator.push(it) }
+                    else -> {
+                        ChimanewDetailsNavigationContext.setMangaList(allHomeIds)
+                        navigator.push(MangaScreen(item.mangaId))
+                    }
+                }
             }
         }
 

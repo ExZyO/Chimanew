@@ -44,6 +44,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -111,8 +112,13 @@ import eu.kanade.tachiyomi.ui.entries.anime.RelatedAnime
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsBackdropState
+import eu.kanade.tachiyomi.ui.home.chimanew.components.DetailsHeaderSwipeBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.LocalDetailsBackdropState
 import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberCoverDominantColor
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import exh.source.MERGED_SOURCE_ID
@@ -449,15 +455,21 @@ private fun AnimeScreenSmallImpl(
                 val isFirstItemVisible by remember {
                     derivedStateOf { itemListState.firstVisibleItemIndex == 0 }
                 }
-                val isFirstItemScrolled by remember {
-                    derivedStateOf { itemListState.firstVisibleItemScrollOffset > 0 }
+                val topBarScrollProgress by remember {
+                    derivedStateOf {
+                        if (itemListState.firstVisibleItemIndex > 0) {
+                            1f
+                        } else {
+                            ((itemListState.firstVisibleItemScrollOffset - 80f) / 160f).coerceIn(0f, 1f)
+                        }
+                    }
                 }
                 val titleAlpha by animateFloatAsState(
                     if (!isFirstItemVisible) 1f else 0f,
                     label = "Top Bar Title",
                 )
                 val backgroundAlpha by animateFloatAsState(
-                    if (!isFirstItemVisible || isFirstItemScrolled) 1f else 0f,
+                    topBarScrollProgress,
                     label = "Top Bar Background",
                 )
                 EntryToolbar(
@@ -586,17 +598,36 @@ private fun AnimeScreenSmallImpl(
                         contentType = EntryScreenItem.INFO_BOX,
                         span = { GridItemSpan(maxLineSpan) },
                     ) {
-                        AnimeInfoBox(
-                            isTabletUi = false,
-                            appBarPadding = topPadding,
-                            anime = state.anime,
-                            sourceName = remember { state.source.getNameForAnimeInfo() },
-                            isStubSource = remember { state.source is StubAnimeSource },
-                            onCoverClick = onCoverClicked,
-                            doSearch = onSearch,
+                        val nav = LocalNavigator.current
+                        val (prevAnimeId, nextAnimeId) = remember(state.anime.id) {
+                            ChimanewDetailsNavigationContext.adjacentAnime(state.anime.id)
+                        }
+                        DetailsHeaderSwipeBox(
+                            hasPrevious = prevAnimeId != null,
+                            hasNext = nextAnimeId != null,
+                            onNavigatePrevious = {
+                                prevAnimeId?.let { id ->
+                                    nav?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(id))
+                                }
+                            },
+                            onNavigateNext = {
+                                nextAnimeId?.let { id ->
+                                    nav?.replace(eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen(id))
+                                }
+                            },
                             modifier = Modifier.ignorePadding(offsetGridPaddingPx),
-                            onCoverLoaded = onCoverLoaded,
-                        )
+                        ) {
+                            AnimeInfoBox(
+                                isTabletUi = false,
+                                appBarPadding = topPadding,
+                                anime = state.anime,
+                                sourceName = remember { state.source.getNameForAnimeInfo() },
+                                isStubSource = remember { state.source is StubAnimeSource },
+                                onCoverClick = onCoverClicked,
+                                doSearch = onSearch,
+                                onCoverLoaded = onCoverLoaded,
+                            )
+                        }
                     }
 
                     item(
@@ -826,9 +857,14 @@ private fun AnimeDetailsCinematicBackgroundContainer(
                 cacheKey = backdropKey,
                 enabled = true,
             )
-            Box(modifier = Modifier.fillMaxSize()) {
-                ArtworkBackdrop(image = blurredImage)
-                content(Color.Transparent)
+            val backdropState = remember(blurredImage) {
+                DetailsBackdropState(mode = 0, blurredImage = blurredImage)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ArtworkBackdrop(image = blurredImage)
+                    content(Color.Transparent)
+                }
             }
         }
         1 -> {
@@ -838,16 +874,25 @@ private fun AnimeDetailsCinematicBackgroundContainer(
                 anime
             }
             val coverKey = (coverModel as? String) ?: "anime_cover_${anime.id}_${anime.coverLastModified}"
-            CoverGlowBox(
-                model = coverModel,
-                cacheKey = coverKey,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                content(Color.Transparent)
+            val dominantColor = rememberCoverDominantColor(model = coverModel, cacheKey = coverKey)
+            val backdropState = remember(dominantColor) {
+                DetailsBackdropState(mode = 1, dominantColor = dominantColor)
+            }
+            CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+                CoverGlowBox(
+                    model = coverModel,
+                    cacheKey = coverKey,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    content(Color.Transparent)
+                }
             }
         }
         else -> {
-            content(MaterialTheme.colorScheme.background)
+            val solidState = remember { DetailsBackdropState(mode = 2) }
+            CompositionLocalProvider(LocalDetailsBackdropState provides solidState) {
+                content(MaterialTheme.colorScheme.background)
+            }
         }
     }
 }

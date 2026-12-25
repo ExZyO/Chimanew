@@ -84,6 +84,7 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeLibraryPanel
 import eu.kanade.tachiyomi.ui.home.HomeScreen
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
 import eu.kanade.tachiyomi.ui.library.novels.NovelLibraryScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -530,7 +531,15 @@ data object LibraryTab : Tab {
                         hasActiveFilters = state.hasActiveFilters,
                         showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                         onChangeCurrentPage = screenModel::updateActiveCategoryIndex,
-                        onClickManga = { navigator.push(MangaScreen(it)) },
+                        onClickManga = { mangaId ->
+                            val siblingIds = state.activeCategory?.let { cat ->
+                                state.getItemsForCategory(cat).map { item -> item.libraryManga.manga.id }
+                            }.orEmpty()
+                            if (siblingIds.isNotEmpty()) {
+                                ChimanewDetailsNavigationContext.setMangaList(siblingIds)
+                            }
+                            navigator.push(MangaScreen(mangaId))
+                        },
                         onContinueReadingClicked = { it: LibraryManga ->
                             scope.launchIO {
                                 val chapter = screenModel.getNextUnreadChapter(it.manga)

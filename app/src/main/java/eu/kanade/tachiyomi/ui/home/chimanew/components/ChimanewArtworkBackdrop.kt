@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -204,6 +206,19 @@ fun ArtworkBackdrop(
 }
 
 /**
+ * Shared Details page background state provided to toolbars and headers so the scrolled
+ * top bar blends seamlessly into Cinematic Blur / Ambient Glow canvases like OmniTrack.
+ */
+@Immutable
+data class DetailsBackdropState(
+    val mode: Int = 2, // 0 = Cinematic Blur, 1 = Ambient Glow, 2 = Solid Theme
+    val blurredImage: ImageBitmap? = null,
+    val dominantColor: Color? = null,
+)
+
+val LocalDetailsBackdropState = compositionLocalOf { DetailsBackdropState() }
+
+/**
  * Direct pixel alpha masking using a 17-stop quintic smoothstep curve and DstIn compositing.
  * Feathers the lower portion of the hero banner seamlessly into the blurred background canvas
  * with zero hard boundary lines.
@@ -218,6 +233,29 @@ fun Modifier.featherArtwork(startYRatio: Float = 0.56f): Modifier = graphicsLaye
             t to Color.Black.copy(alpha = 1f - progress)
         },
         startY = size.height * startYRatio,
+        endY = size.height,
+    )
+    onDrawWithContent {
+        drawContent()
+        drawRect(fade, blendMode = BlendMode.DstIn)
+    }
+}
+
+/**
+ * Soft alpha fade for collapsed descriptions over transparent Cinematic Blur / Ambient Glow canvases.
+ * Dissolves the bottom edge of the text directly into whatever backdrop is behind it with zero black box.
+ */
+fun Modifier.featherCollapsedDescription(fadeRatio: Float = 0.58f): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val fade = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.0f to Color.Black,
+            0.55f to Color.Black.copy(alpha = 0.72f),
+            0.85f to Color.Black.copy(alpha = 0.18f),
+            1.0f to Color.Transparent,
+        ),
+        startY = size.height * fadeRatio,
         endY = size.height,
     )
     onDrawWithContent {
