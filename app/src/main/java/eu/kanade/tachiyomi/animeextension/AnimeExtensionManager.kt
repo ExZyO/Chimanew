@@ -57,7 +57,7 @@ class AnimeExtensionManager(
 
     private val installer by lazy { AnimeExtensionInstaller(context) }
 
-    private val iconMap = mutableMapOf<String, Drawable>()
+    private val iconMap = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     private val builtInYouTubeExtension by lazy {
         YouTubeExtension.copy(icon = ContextCompat.getDrawable(context, R.drawable.ic_youtube))
     }

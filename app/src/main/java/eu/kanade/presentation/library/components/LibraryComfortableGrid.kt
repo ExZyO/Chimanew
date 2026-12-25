@@ -5,14 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.library.LibraryItem
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
 import eu.kanade.domain.manga.model.hasCustomCover
@@ -57,11 +54,7 @@ internal fun LibraryComfortableGrid(
             val manga = libraryItem.libraryManga.manga
             val categoryIds = libraryItem.libraryManga.categories
             val hasCustomCover = remember(manga.id, manga.coverLastModified) { manga.hasCustomCover() }
-            val highResCover by produceState<String?>(
-                initialValue = if (!hasCustomCover && useAnilistArtwork) {
-                    val mTitle = manga.ogTitle ?: manga.title
-                    waterfallRepo.getCached(mTitle, defaultCoverUrl = manga.thumbnailUrl, mangaId = manga.id, categoryIds = categoryIds)?.posterUrl
-                } else null,
+            val highResCover = remember(
                 manga.id,
                 manga.coverLastModified,
                 hasCustomCover,
@@ -72,29 +65,29 @@ internal fun LibraryComfortableGrid(
             ) {
                 if (!hasCustomCover && useAnilistArtwork) {
                     val mTitle = manga.ogTitle ?: manga.title
-                    val cached = waterfallRepo.getCached(mTitle, defaultCoverUrl = manga.thumbnailUrl, mangaId = manga.id, categoryIds = categoryIds)?.posterUrl
-                    if (cached != null) {
-                        value = cached
-                    } else {
-                        val resolved = withContext(Dispatchers.IO) {
-                            waterfallRepo.resolveArtwork(mTitle, mangaId = manga.id, defaultCoverUrl = manga.thumbnailUrl, categoryIds = categoryIds)
-                        }
-                        value = resolved.posterUrl
-                    }
+                    waterfallRepo.getCached(
+                        mTitle,
+                        defaultCoverUrl = manga.thumbnailUrl,
+                        mangaId = manga.id,
+                        categoryIds = categoryIds,
+                    )?.posterUrl
                 } else {
-                    value = null
+                    null
                 }
             }
-            MangaComfortableGridItem(
-                isSelected = manga.id in selection,
-                title = manga.title,
-                coverData = MangaCover(
+            val coverData = remember(manga.id, manga.source, manga.favorite, manga.thumbnailUrl, manga.coverLastModified) {
+                MangaCover(
                     mangaId = manga.id,
                     sourceId = manga.source,
                     isMangaFavorite = manga.favorite,
                     ogUrl = manga.thumbnailUrl,
                     lastModified = manga.coverLastModified,
-                ),
+                )
+            }
+            MangaComfortableGridItem(
+                isSelected = manga.id in selection,
+                title = manga.title,
+                coverData = coverData,
                 coverModel = highResCover,
                 coverBadgeStart = {
                     DownloadsBadge(count = libraryItem.downloadCount)

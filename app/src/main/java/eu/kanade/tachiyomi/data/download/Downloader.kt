@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateNotifier
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.ocr.OcrManager
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -424,14 +425,20 @@ class Downloader(
                 DataSaver.NoOp
             }
 
-            // Delete all temporary (unfinished) files
-            tmpDir.listFiles()
-                ?.filter { it.extension == "tmp" }
-                ?.forEach { it.delete() }
+            // Delete all temporary (unfinished) files and snapshot existing files once (avoiding O(pages^2) SAF scans)
+            val allTmpDirFiles = tmpDir.listFiles().orEmpty()
+            allTmpDirFiles
+                .filter { it.extension == "tmp" }
+                .forEach { it.delete() }
+            val existingByName = allTmpDirFiles
+                .filter { it.extension != "tmp" && !it.name.isNullOrEmpty() }
 
             download.status = Download.State.DOWNLOADING
 
             // Start downloading images, consider we can have downloaded images already
+            var lastProgressNotifyMs = 0L
+            var completedPages = 0
+            val totalPages = pageList.size
             pageList.asFlow().flatMapMerge(concurrency = downloadPreferences.parallelPageLimit().get()) { page ->
                 flow {
                     // Fetch image URL if necessary
@@ -444,14 +451,19 @@ class Downloader(
                         }
                     }
 
-                    withIOContext { getOrDownloadImage(page, download, tmpDir, dataSaver) }
+                    withIOContext { getOrDownloadImage(page, download, tmpDir, dataSaver, existingByName) }
                     emit(page)
                 }
                     .flowOn(Dispatchers.IO)
             }
                 .collect {
-                    // Do when page is downloaded.
-                    notifier.onProgressChange(download)
+                    // Throttle per-page notification spam (~450ms), always notifying on final page
+                    completedPages++
+                    val now = System.currentTimeMillis()
+                    if (completedPages >= totalPages || now - lastProgressNotifyMs >= 450L) {
+                        lastProgressNotifyMs = now
+                        notifier.onProgressChange(download)
+                    }
                 }
 
             // Do after download completes
@@ -512,7 +524,13 @@ class Downloader(
      * @param download the download of the page.
      * @param tmpDir the temporary directory of the download.
      */
-    private suspend fun getOrDownloadImage(page: Page, download: Download, tmpDir: UniFile, dataSaver: DataSaver) {
+    private suspend fun getOrDownloadImage(
+        page: Page,
+        download: Download,
+        tmpDir: UniFile,
+        dataSaver: DataSaver,
+        existingFiles: List<UniFile> = emptyList(),
+    ) {
         // If the image URL is empty, do nothing
         if (page.imageUrl == null) {
             return
@@ -520,14 +538,11 @@ class Downloader(
 
         val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
         val filename = "%0${digitCount}d".format(Locale.ENGLISH, page.number)
-        val tmpFile = tmpDir.findFile("$filename.tmp")
 
-        // Delete temp file if it exists
-        tmpFile?.delete()
-
-        // Try to find the image file
-        val imageFile = tmpDir.listFiles()?.firstOrNull {
-            it.name!!.startsWith("$filename.") || it.name!!.startsWith("${filename}__001")
+        // Check pre-snapshotted directory listing instead of O(pages^2) SAF findFile/listFiles per page
+        val imageFile = existingFiles.firstOrNull {
+            val name = it.name ?: return@firstOrNull false
+            name.startsWith("$filename.") || name.startsWith("${filename}__001")
         }
 
         try {
@@ -585,9 +600,13 @@ class Downloader(
             }
             emit(file)
         }
-            // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
-                if (attempt < 3) {
+            // Retry transient failures up to 3 times (2s, 4s, 8s); fail fast on permanent 4xx errors (except 408/429)
+            .retryWhen { cause, attempt ->
+                val isPermanent4xx = cause is HttpException &&
+                    cause.code in 400..499 &&
+                    cause.code != 408 &&
+                    cause.code != 429
+                if (!isPermanent4xx && attempt < 3) {
                     delay((2L shl attempt.toInt()) * 1000)
                     if (source.isEhBasedSource()) {
                         page.imageUrl = source.getImageUrl(page)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -106,6 +108,12 @@ import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreenModel
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeSeasonItem
 import eu.kanade.tachiyomi.ui.entries.anime.EpisodeList
 import eu.kanade.tachiyomi.ui.entries.anime.RelatedAnime
+import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.delay
@@ -428,10 +436,12 @@ private fun AnimeScreenSmallImpl(
         }
     })
 
+    AnimeDetailsCinematicBackgroundContainer(anime = state.anime) { scaffoldContainerColor ->
     BoxWithConstraints {
         val density = LocalDensity.current
         val containerHeightPx = with(density) { this@BoxWithConstraints.maxHeight.roundToPx() }
         Scaffold(
+            containerColor = scaffoldContainerColor,
             topBar = {
                 val selectedEpisodeCount: Int = remember(episodes) {
                     episodes.count { it.selected }
@@ -770,6 +780,76 @@ private fun AnimeScreenSmallImpl(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun AnimeDetailsCinematicBackgroundContainer(
+    anime: Anime,
+    content: @Composable (containerColor: Color) -> Unit,
+) {
+    val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
+    val backgroundMode by chimanewPreferences.detailsBackgroundMode().collectAsState()
+    val useAnilistArtwork by chimanewPreferences.useAnilistArtworkInDetails().collectAsState()
+    val customBannerUrl by chimanewPreferences.animeCustomBannerUrl(anime.id).collectAsState()
+    val excludedBanners by chimanewPreferences.animeExcludedBannerSources(anime.id).collectAsState()
+    val waterfallRepo = remember { Injekt.get<ArtworkWaterfallRepository>() }
+    val animeTitle = remember(anime) { anime.ogTitle.ifBlank { anime.title } }
+    val cachedArtwork = remember(animeTitle, anime.id, excludedBanners, anime.coverLastModified) {
+        waterfallRepo.getCached(
+            title = animeTitle,
+            defaultCoverUrl = anime.thumbnailUrl,
+            mangaId = anime.id,
+            mediaType = MEDIA_TYPE_ANIME,
+        )
+    }
+    val validCustomBanner = remember(customBannerUrl, animeTitle) {
+        customBannerUrl.takeIf {
+            it.isNotBlank() &&
+                !it.equals("NONE", ignoreCase = true) &&
+                !it.equals("COVER", ignoreCase = true) &&
+                ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, animeTitle)
+        }
+    }
+    val backdropModel: Any = when {
+        validCustomBanner != null -> validCustomBanner
+        useAnilistArtwork && !cachedArtwork?.bannerUrl.isNullOrBlank() -> cachedArtwork!!.bannerUrl!!
+        useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank() -> cachedArtwork!!.posterUrl!!
+        else -> anime
+    }
+    val backdropKey = (backdropModel as? String) ?: "anime_cover_${anime.id}_${anime.coverLastModified}"
+
+    when (backgroundMode) {
+        0 -> {
+            val blurredImage = rememberArtworkBackdrop(
+                model = backdropModel,
+                cacheKey = backdropKey,
+                enabled = true,
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                ArtworkBackdrop(image = blurredImage)
+                content(Color.Transparent)
+            }
+        }
+        1 -> {
+            val coverModel: Any = if (useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank()) {
+                cachedArtwork!!.posterUrl!!
+            } else {
+                anime
+            }
+            val coverKey = (coverModel as? String) ?: "anime_cover_${anime.id}_${anime.coverLastModified}"
+            CoverGlowBox(
+                model = coverModel,
+                cacheKey = coverKey,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                content(Color.Transparent)
+            }
+        }
+        else -> {
+            content(MaterialTheme.colorScheme.background)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -888,10 +968,12 @@ fun AnimeScreenLargeImpl(
         }
     })
 
+    AnimeDetailsCinematicBackgroundContainer(anime = state.anime) { scaffoldContainerColor ->
     BoxWithConstraints {
         val density = LocalDensity.current
         val containerHeightPx = with(density) { this@BoxWithConstraints.maxHeight.roundToPx() }
         Scaffold(
+            containerColor = scaffoldContainerColor,
             topBar = {
                 val selectedChapterCount = remember(episodes) {
                     episodes.count { it.selected }
@@ -1213,6 +1295,7 @@ fun AnimeScreenLargeImpl(
                 )
             }
         }
+    }
     }
 }
 

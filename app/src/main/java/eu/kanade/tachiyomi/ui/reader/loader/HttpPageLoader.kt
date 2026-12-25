@@ -66,9 +66,14 @@ internal class HttpPageLoader(
                 // Loading starts below, before ChapterLoader gets to set this, and chapter is a lateinit
                 it.chapter = chapter
             }
-        }.also {
-            // EaZy Nuvio+ / Chimanew: Aggressive parallel chunking for instant page prefetching
-            it.loadByRollingChunked(0, 3, 5)
+        }.also { readerPages ->
+            // Resume-aware bounded prefetch starting at requested/last-read page instead of always page 0
+            if (readerPages.isNotEmpty()) {
+                val startIndex = chapter.requestedPage
+                    .takeIf { it in readerPages.indices }
+                    ?: chapter.chapter.last_page_read.coerceIn(0, readerPages.lastIndex)
+                readerPages.loadByRollingChunked(startIndex, 2, 4)
+            }
         }
     }
 
@@ -110,9 +115,7 @@ internal class HttpPageLoader(
 
     fun boostPage(page: ReaderPage) {
         if (page.status == Page.State.Queue || page.status is Page.State.Error) {
-            scope.launch {
-                internalLoadPage(page, force = true)
-            }
+            launchLoadOnce(page, force = true)
         }
     }
 
@@ -140,12 +143,12 @@ internal class HttpPageLoader(
         }
     }
 
-    private fun launchLoadOnce(page: ReaderPage): Job? {
+    private fun launchLoadOnce(page: ReaderPage, force: Boolean = false): Job? {
         val pageIndex = page.index
         downloadJobs[pageIndex]?.takeIf { it.isActive }?.let { return it }
         if (page.status !is Page.State.Queue && page.status !is Page.State.Error) return null
 
-        val job = scope.launch(start = CoroutineStart.LAZY) { internalLoadPage(page) }
+        val job = scope.launch(start = CoroutineStart.LAZY) { internalLoadPage(page, force = force) }
         val running = downloadJobs.putIfAbsent(pageIndex, job)
         if (running != null) {
             job.cancel()
@@ -165,8 +168,12 @@ internal class HttpPageLoader(
         onNewChunks: (List<List<ReaderPage>>) -> Unit = {},
     ) {
         val items = this
-        // When loading ahead isn't allowed, only the pages around the one being read load
-        val window = if (canLoadAhead()) items.indices else (index - 1)..(index + LIMITED_PAGES_AHEAD)
+        // Bound prefetch window around active page (+12/-2) to save data/battery on long chapters
+        val window = if (canLoadAhead()) {
+            (index - 2).coerceAtLeast(0)..(index + 12).coerceAtMost(items.lastIndex.coerceAtLeast(0))
+        } else {
+            (index - 1)..(index + LIMITED_PAGES_AHEAD)
+        }
         val chunks = buildList {
             items.getOrNull(index)?.let(::add)
             items.getOrNull(index - 1)?.let(::add)

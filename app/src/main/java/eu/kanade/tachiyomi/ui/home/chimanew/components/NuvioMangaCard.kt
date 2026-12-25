@@ -38,12 +38,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.size.Scale
+import kotlin.math.roundToInt
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import eu.kanade.presentation.util.rememberResourceBitmapPainter
@@ -68,12 +71,17 @@ fun NuvioMangaCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val posterStyle = rememberPosterCardStyleUiState()
-    val cardShape = RoundedCornerShape(posterStyle.cornerRadiusDp.dp)
-    val accentColor = when (val c = item.coverData) {
-        is MangaCover -> c.vibrantCoverColor?.let { Color(it) } ?: c.dominantCoverColors?.first?.let { Color(it) }
-        is AnimeCover -> c.vibrantCoverColor?.let { Color(it) } ?: c.dominantCoverColors?.first?.let { Color(it) }
-        else -> null
+    val cardShape = remember(posterStyle.cornerRadiusDp) {
+        RoundedCornerShape(posterStyle.cornerRadiusDp.dp)
+    }
+    val accentColor = remember(item.coverData) {
+        when (val c = item.coverData) {
+            is MangaCover -> c.vibrantCoverColor?.let { Color(it) } ?: c.dominantCoverColors?.first?.let { Color(it) }
+            is AnimeCover -> c.vibrantCoverColor?.let { Color(it) } ?: c.dominantCoverColors?.first?.let { Color(it) }
+            else -> null
+        }
     } ?: MaterialTheme.colorScheme.primary
 
     // EaZy Nuvio+ / Chimanew: Interactive snappy spring micro-animation on press
@@ -111,10 +119,12 @@ fun NuvioMangaCard(
             ),
     ) {
         // 1. Cover image: Prioritize custom cover if set, then high-res AniList cover, falling back to local coverData
-        // EaZy Nuvio+ / Chimanew: resilient, high-performance direct AsyncImage with zero subcomposition lag
+        // EaZy Nuvio+ / Chimanew: resilient, high-performance direct AsyncImage with bounded slot decoding
         val coverCache = remember { Injekt.get<CoverCache>() }
         val defaultCover = item.coverData
-        val customCoverExists = item.coverData is MangaCover && coverCache.hasCustomCover(item.mangaId)
+        val customCoverExists = remember(item.mangaId, item.coverData) {
+            item.coverData is MangaCover && coverCache.hasCustomCover(item.mangaId)
+        }
         var loadFailed by remember(item.mangaId, item.highResCoverUrl) { mutableStateOf(false) }
 
         val imageModel: Any = if (customCoverExists || loadFailed || item.highResCoverUrl == null) {
@@ -122,10 +132,22 @@ fun NuvioMangaCard(
         } else {
             item.highResCoverUrl
         }
+        val targetWidthPx = remember(posterStyle.widthDp, density) {
+            with(density) { posterStyle.widthDp.dp.toPx() }.roundToInt().coerceIn(160, 720)
+        }
+        val targetHeightPx = remember(posterStyle.heightDp, density) {
+            with(density) { posterStyle.heightDp.dp.toPx() }.roundToInt().coerceIn(220, 1080)
+        }
+        val boundedRequest = rememberBoundedArtworkRequest(
+            model = imageModel,
+            widthPx = targetWidthPx,
+            heightPx = targetHeightPx,
+            scale = Scale.FILL,
+        )
 
         AsyncImage(
-            model = imageModel,
-            placeholder = ColorPainter(CoverPlaceholderColor),
+            model = boundedRequest ?: imageModel,
+            placeholder = CoverPlaceholderPainter,
             error = rememberResourceBitmapPainter(id = R.drawable.cover_error),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
@@ -143,8 +165,8 @@ fun NuvioMangaCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .shadow(3.dp, shape = RoundedCornerShape(8.dp)),
-                shape = RoundedCornerShape(8.dp),
+                    .shadow(3.dp, shape = CardBadgeShape),
+                shape = CardBadgeShape,
                 color = MaterialTheme.colorScheme.primary,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
             ) {
@@ -166,15 +188,7 @@ fun NuvioMangaCard(
                 .fillMaxWidth()
                 .height(84.dp)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.65f),
-                            Color.Black.copy(alpha = 0.92f),
-                        ),
-                    ),
-                ),
+                .background(CardBottomScrimBrush),
         )
 
         // 4. Card Content
@@ -281,3 +295,12 @@ fun NuvioMangaCard(
 }
 
 private val CoverPlaceholderColor = Color(0x1F888888)
+private val CoverPlaceholderPainter = ColorPainter(CoverPlaceholderColor)
+private val CardBadgeShape = RoundedCornerShape(8.dp)
+private val CardBottomScrimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.Transparent,
+        Color.Black.copy(alpha = 0.65f),
+        Color.Black.copy(alpha = 0.92f),
+    ),
+)

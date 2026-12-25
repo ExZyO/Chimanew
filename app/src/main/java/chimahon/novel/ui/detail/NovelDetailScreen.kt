@@ -9,6 +9,10 @@ import eu.kanade.presentation.entries.novel.components.NovelArtworkPickerBottomS
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewHomeScreenModel
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_NOVEL
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.components.CoverGlowBox
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberArtworkBackdrop
+import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.util.system.toast
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -72,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -85,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -337,7 +343,9 @@ data class NovelDetailScreen(
             )
         }
 
+        NovelDetailsCinematicBackgroundContainer(novel = state.novel) { scaffoldContainerColor ->
         Scaffold(
+            containerColor = scaffoldContainerColor,
             topBar = {
                 val isFirstItemVisible by remember {
                     derivedStateOf { chapterListState.firstVisibleItemIndex == 0 }
@@ -787,6 +795,77 @@ data class NovelDetailScreen(
                     }
                 }
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun NovelDetailsCinematicBackgroundContainer(
+    novel: eu.kanade.tachiyomi.sourcenovel.model.SNNovel,
+    content: @Composable (containerColor: Color) -> Unit,
+) {
+    val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
+    val backgroundMode by chimanewPreferences.detailsBackgroundMode().collectPrefAsState()
+    val useAnilistArtwork by chimanewPreferences.useAnilistArtworkInDetails().collectPrefAsState()
+    val customBannerUrl by chimanewPreferences.novelCustomBannerUrl(novel.id).collectPrefAsState()
+    val excludedBanners by chimanewPreferences.novelExcludedBannerSources(novel.id).collectPrefAsState()
+    val waterfallRepo = remember { Injekt.get<ArtworkWaterfallRepository>() }
+    val novelTitle = novel.title
+    val cachedArtwork = remember(novelTitle, novel.id, excludedBanners, novel.thumbnail_url) {
+        waterfallRepo.getCached(
+            title = novelTitle,
+            defaultCoverUrl = novel.thumbnail_url,
+            mangaId = novel.id,
+            mediaType = MEDIA_TYPE_NOVEL,
+        )
+    }
+    val validCustomBanner = remember(customBannerUrl, novelTitle) {
+        customBannerUrl.takeIf {
+            it.isNotBlank() &&
+                !it.equals("NONE", ignoreCase = true) &&
+                !it.equals("COVER", ignoreCase = true) &&
+                ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, novelTitle)
+        }
+    }
+    val backdropModel: Any? = when {
+        validCustomBanner != null -> validCustomBanner
+        useAnilistArtwork && !cachedArtwork?.bannerUrl.isNullOrBlank() -> cachedArtwork!!.bannerUrl
+        useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank() -> cachedArtwork!!.posterUrl
+        !novel.thumbnail_url.isNullOrBlank() -> novel.thumbnail_url
+        else -> null
+    }
+    val backdropKey = (backdropModel as? String) ?: "novel_cover_${novel.id}"
+
+    when (backgroundMode) {
+        0 -> {
+            val blurredImage = rememberArtworkBackdrop(
+                model = backdropModel,
+                cacheKey = backdropKey,
+                enabled = backdropModel != null,
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                ArtworkBackdrop(image = blurredImage)
+                content(Color.Transparent)
+            }
+        }
+        1 -> {
+            val coverModel: Any? = when {
+                useAnilistArtwork && !cachedArtwork?.posterUrl.isNullOrBlank() -> cachedArtwork!!.posterUrl
+                !novel.thumbnail_url.isNullOrBlank() -> novel.thumbnail_url
+                else -> null
+            }
+            val coverKey = (coverModel as? String) ?: "novel_cover_${novel.id}"
+            CoverGlowBox(
+                model = coverModel,
+                cacheKey = coverKey,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                content(Color.Transparent)
+            }
+        }
+        else -> {
+            content(MaterialTheme.colorScheme.background)
         }
     }
 }

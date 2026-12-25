@@ -2,7 +2,11 @@ package eu.kanade.presentation.manga.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,8 +78,9 @@ fun MangaCoverDialog(
     coverModel: Any = manga,
 ) {
     // KMK -->
-    val iconColor = contentColorFor(MaterialTheme.colorScheme.secondaryContainer)
+    val iconColor = Color.White
     val dropdownBgColor = MaterialTheme.colorScheme.surfaceVariant
+    var showControls by remember { mutableStateOf(true) }
     // KMK <--
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -91,12 +96,17 @@ fun MangaCoverDialog(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = Color.Transparent,
             bottomBar = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp)
-                        .navigationBarsPadding(),
+                AnimatedVisibility(
+                    visible = showControls,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .navigationBarsPadding(),
+                    ) {
                     ActionsPill {
                         IconButton(onClick = onDismissRequest) {
                             Icon(
@@ -207,6 +217,7 @@ fun MangaCoverDialog(
                         }
                     }
                 }
+                }
             },
         ) { contentPadding ->
             val statusBarPaddingPx = with(LocalDensity.current) { contentPadding.calculateTopPadding().roundToPx() }
@@ -215,12 +226,12 @@ fun MangaCoverDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickableNoIndication(onClick = onDismissRequest),
+                    .clickableNoIndication(onClick = { showControls = !showControls }),
             ) {
                 AndroidView(
                     factory = {
                         ReaderPageImageView(it).apply {
-                            onViewClicked = onDismissRequest
+                            onViewClicked = { showControls = !showControls }
                             clipToPadding = false
                             clipChildren = false
                         }
@@ -261,9 +272,8 @@ private fun ActionsPill(content: @Composable () -> Unit) {
     Row(
         modifier = Modifier
             .clip(MaterialTheme.shapes.extraLarge)
-            // KMK -->
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)),
-        // KMK <--
+            .background(Color(0xCC121216))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), MaterialTheme.shapes.extraLarge),
     ) {
         content()
     }

@@ -381,7 +381,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                         track.totalChapters == 0L && trackerManager.get(track.trackerId)?.isLoggedIn == true
                     } == true
             }.sortedByDescending { it.lastRead }
-            .take(20)
+            .take(5)
 
             if (candidateManga.isNotEmpty()) {
                 ChimanewDiagnostics.log(DiagnosticCategory.UPDATES, "TrackerEngine") {

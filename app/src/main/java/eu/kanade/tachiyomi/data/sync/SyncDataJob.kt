@@ -124,10 +124,17 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
                 return
             }
             val tag = if (manual) TAG_MANUAL else TAG_AUTO
-            val request = OneTimeWorkRequestBuilder<SyncDataJob>()
+            val builder = OneTimeWorkRequestBuilder<SyncDataJob>()
                 .addTag(TAG_JOB)
                 .addTag(tag)
-                .build()
+            if (!manual) {
+                builder.setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
+            }
+            val request = builder.build()
             context.workManager.enqueueUniqueWork(tag, ExistingWorkPolicy.KEEP, request)
         }
 

@@ -2,7 +2,11 @@ package eu.kanade.presentation.entries.anime.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.updatePadding
 import coil3.asDrawable
 import coil3.imageLoader
@@ -64,6 +69,8 @@ fun AnimeCoverDialog(
     onEditClick: ((EditCoverAction) -> Unit)?,
     onDismissRequest: () -> Unit,
 ) {
+    var showControls by remember { mutableStateOf(true) }
+    val iconColor = Color.White
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -75,72 +82,82 @@ fun AnimeCoverDialog(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = Color.Transparent,
             bottomBar = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp)
-                        .navigationBarsPadding(),
+                AnimatedVisibility(
+                    visible = showControls,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                 ) {
-                    ActionsPill {
-                        IconButton(onClick = onDismissRequest) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(MR.strings.action_close),
-                            )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .navigationBarsPadding(),
+                    ) {
+                        ActionsPill {
+                            IconButton(onClick = onDismissRequest) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(MR.strings.action_close),
+                                    tint = iconColor,
+                                )
+                            }
                         }
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    ActionsPill {
-                        AppBarActions(
-                            actions = persistentListOf(
-                                AppBar.Action(
-                                    title = stringResource(MR.strings.action_share),
-                                    icon = Icons.Outlined.Share,
-                                    onClick = onShareClick,
+                        Spacer(modifier = Modifier.weight(1f))
+                        ActionsPill {
+                            AppBarActions(
+                                actions = persistentListOf(
+                                    AppBar.Action(
+                                        title = stringResource(MR.strings.action_share),
+                                        icon = Icons.Outlined.Share,
+                                        onClick = onShareClick,
+                                        iconTint = iconColor,
+                                    ),
+                                    AppBar.Action(
+                                        title = stringResource(MR.strings.action_save),
+                                        icon = Icons.Outlined.Save,
+                                        onClick = onSaveClick,
+                                        iconTint = iconColor,
+                                    ),
                                 ),
-                                AppBar.Action(
-                                    title = stringResource(MR.strings.action_save),
-                                    icon = Icons.Outlined.Save,
-                                    onClick = onSaveClick,
-                                ),
-                            ),
-                        )
-                        if (onEditClick != null && anime.favorite) {
-                            Box {
-                                var expanded by remember { mutableStateOf(false) }
-                                IconButton(
-                                    onClick = {
-                                        if (isCustomCover) {
-                                            expanded = true
-                                        } else {
-                                            onEditClick(EditCoverAction.EDIT)
-                                        }
-                                    },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = stringResource(MR.strings.action_edit_cover),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = expanded,
-                                    onDismissRequest = { expanded = false },
-                                    offset = DpOffset(8.dp, 0.dp),
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(text = stringResource(MR.strings.action_edit)) },
+                            )
+                            if (onEditClick != null && anime.favorite) {
+                                Box {
+                                    var expanded by remember { mutableStateOf(false) }
+                                    IconButton(
                                         onClick = {
-                                            onEditClick(EditCoverAction.EDIT)
-                                            expanded = false
+                                            if (isCustomCover) {
+                                                expanded = true
+                                            } else {
+                                                onEditClick(EditCoverAction.EDIT)
+                                            }
                                         },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(text = stringResource(MR.strings.action_delete)) },
-                                        onClick = {
-                                            onEditClick(EditCoverAction.DELETE)
-                                            expanded = false
-                                        },
-                                    )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = stringResource(MR.strings.action_edit_cover),
+                                            tint = iconColor,
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = expanded,
+                                        onDismissRequest = { expanded = false },
+                                        offset = DpOffset(8.dp, 0.dp),
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(text = stringResource(MR.strings.action_edit)) },
+                                            onClick = {
+                                                onEditClick(EditCoverAction.EDIT)
+                                                expanded = false
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(text = stringResource(MR.strings.action_delete)) },
+                                            onClick = {
+                                                onEditClick(EditCoverAction.DELETE)
+                                                expanded = false
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -154,12 +171,12 @@ fun AnimeCoverDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickableNoIndication(onClick = onDismissRequest),
+                    .clickableNoIndication(onClick = { showControls = !showControls }),
             ) {
                 AndroidView(
                     factory = {
                         ReaderPageImageView(it).apply {
-                            onViewClicked = onDismissRequest
+                            onViewClicked = { showControls = !showControls }
                             clipToPadding = false
                             clipChildren = false
                         }
@@ -174,12 +191,11 @@ fun AnimeCoverDialog(
 
                                 // Copy bitmap in case it came from memory cache
                                 // Because SSIV needs to thoroughly read the image
-                                val copy = (drawable as? BitmapDrawable)?.let {
-                                    BitmapDrawable(
-                                        view.context.resources,
-                                        it.bitmap.copy(Bitmap.Config.HARDWARE, false),
-                                    )
-                                } ?: drawable
+                                val src = (drawable as? BitmapDrawable)?.bitmap
+                                val config = src?.config?.takeIf { it != Bitmap.Config.HARDWARE } ?: Bitmap.Config.ARGB_8888
+                                val copy = src?.copy(config, false)
+                                    ?.toDrawable(view.context.resources)
+                                    ?: drawable
                                 view.setImage(copy, ReaderPageImageView.Config(zoomDuration = 500))
                             }
                             .build()
@@ -199,9 +215,8 @@ private fun ActionsPill(content: @Composable () -> Unit) {
     Row(
         modifier = Modifier
             .clip(MaterialTheme.shapes.extraLarge)
-            // KMK -->
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)),
-        // KMK <--
+            .background(Color(0xCC121216))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), MaterialTheme.shapes.extraLarge),
     ) {
         content()
     }

@@ -64,6 +64,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.Composable
 import tachiyomi.presentation.core.util.collectAsState
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.applyBannerFramingZoom
+import eu.kanade.tachiyomi.ui.home.chimanew.components.computeHeroBannerBoundsPx
+import eu.kanade.tachiyomi.ui.home.chimanew.components.featherArtwork
+import eu.kanade.tachiyomi.ui.home.chimanew.components.focusedAlignment
+import eu.kanade.tachiyomi.ui.home.chimanew.components.hasManualBannerFraming
+import eu.kanade.tachiyomi.ui.home.chimanew.components.manualBannerAlignment
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberBackdropFocusState
+import eu.kanade.tachiyomi.ui.home.chimanew.components.rememberBoundedArtworkRequest
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import androidx.compose.runtime.CompositionLocalProvider
@@ -123,12 +131,18 @@ fun NovelInfoBox(
 ) {
     val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
     val detailsPageLayout by chimanewPreferences.detailsPageLayout().collectAsState()
+    val detailsBackgroundMode by chimanewPreferences.detailsBackgroundMode().collectAsState()
     val detailsBackdropArtwork by chimanewPreferences.detailsBackdropArtwork().collectAsState()
     val detailsAllowCoverFallback by chimanewPreferences.detailsAllowCoverFallback().collectAsState()
+    val heroSmartFraming by chimanewPreferences.heroSmartFraming().collectAsState()
+    val heroBannerBlurLevel by chimanewPreferences.heroBannerBlurLevel().collectAsState()
+    val bannerFocalX by chimanewPreferences.novelBannerFocalX(novel.id).collectAsState()
+    val bannerFocalY by chimanewPreferences.novelBannerFocalY(novel.id).collectAsState()
+    val bannerZoom by chimanewPreferences.novelBannerZoom(novel.id).collectAsState()
     val customBannerUrl by chimanewPreferences.novelCustomBannerUrl(novel.id).collectAsState()
     val banner = customBannerUrl
 
-    val isBannerDisabled = detailsBackdropArtwork == 3 || banner.equals("NONE", ignoreCase = true)
+    val isBannerDisabled = detailsPageLayout == 3 || detailsBackdropArtwork == 3 || banner.equals("NONE", ignoreCase = true)
     val chosenArtworkModel: Any? = when {
         isBannerDisabled -> null
         banner.equals("COVER", ignoreCase = true) -> novel.thumbnail_url
@@ -138,22 +152,62 @@ fun NovelInfoBox(
         else -> null
     }
 
+    val context = LocalContext.current
+    val (bannerW, bannerH) = remember(context) { computeHeroBannerBoundsPx(context, heroHeightDp = 360) }
+    val boundedBannerRequest = rememberBoundedArtworkRequest(
+        model = chosenArtworkModel,
+        widthPx = bannerW,
+        heightPx = bannerH,
+        crossfade = true,
+    )
+    val hasManualFraming = hasManualBannerFraming(bannerFocalX, bannerFocalY, bannerZoom)
+    val smartFocus = rememberBackdropFocusState(
+        model = chosenArtworkModel,
+        enabled = heroSmartFraming && !hasManualFraming && chosenArtworkModel != null,
+    )
+    val bannerAlignment = if (hasManualFraming) {
+        manualBannerAlignment(bannerFocalX, bannerFocalY)
+    } else if (heroSmartFraming) {
+        smartFocus.focusedAlignment()
+    } else {
+        Alignment.Center
+    }
+    val hasTransparentCanvas = detailsBackgroundMode == 0 || detailsBackgroundMode == 1
     val backgroundColor = MaterialTheme.colorScheme.background
 
     Box(modifier = modifier) {
-        if (detailsPageLayout == 0) {
-            // Mode 0: Nuvio Hero Edge-to-Edge with 7-Stop Silk Bottom Dissolve
+        if (detailsPageLayout == 0 || detailsPageLayout == 3) {
+            // Mode 0: Nuvio Hero Edge-to-Edge (Mode 3 skips wide banner for clean centered cover)
             if (chosenArtworkModel != null) {
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(chosenArtworkModel)
-                        .crossfade(true)
-                        .build(),
+                    model = boundedBannerRequest ?: chosenArtworkModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alignment = Alignment.Center,
+                    alignment = bannerAlignment,
                     modifier = Modifier
                         .matchParentSize()
+                        .clipToBounds()
+                        .then(
+                            if (hasManualFraming) {
+                                Modifier.applyBannerFramingZoom(bannerFocalX, bannerFocalY, bannerZoom)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (heroBannerBlurLevel > 0) {
+                                Modifier.blur((heroBannerBlurLevel * 4).dp)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (hasTransparentCanvas) {
+                                Modifier.featherArtwork(startYRatio = 0.54f)
+                            } else {
+                                Modifier
+                            },
+                        )
                         .alpha(0.88f),
                 )
 
@@ -168,21 +222,23 @@ fun NovelInfoBox(
                             endY = (appBarPadding.toPx() + 20.dp.toPx()).coerceAtLeast(140f),
                         ),
                     )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.Transparent,
-                                0.16f to backgroundColor.copy(alpha = 0.04f),
-                                0.32f to backgroundColor.copy(alpha = 0.14f),
-                                0.50f to backgroundColor.copy(alpha = 0.34f),
-                                0.68f to backgroundColor.copy(alpha = 0.62f),
-                                0.84f to backgroundColor.copy(alpha = 0.84f),
-                                1.00f to backgroundColor,
+                    if (!hasTransparentCanvas) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Transparent,
+                                    0.16f to backgroundColor.copy(alpha = 0.04f),
+                                    0.32f to backgroundColor.copy(alpha = 0.14f),
+                                    0.50f to backgroundColor.copy(alpha = 0.34f),
+                                    0.68f to backgroundColor.copy(alpha = 0.62f),
+                                    0.84f to backgroundColor.copy(alpha = 0.84f),
+                                    1.00f to backgroundColor,
+                                ),
+                                startY = size.height * 0.25f,
+                                endY = size.height,
                             ),
-                            startY = size.height * 0.25f,
-                            endY = size.height,
-                        ),
-                    )
+                        )
+                    }
                 }
             }
         } else {
@@ -194,28 +250,32 @@ fun NovelInfoBox(
                     backgroundColor,
                 )
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(chosenArtworkModel)
-                        .crossfade(true)
-                        .build(),
+                    model = boundedBannerRequest ?: chosenArtworkModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alignment = bannerAlignment,
                     modifier = Modifier
                         .matchParentSize()
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = backdropGradientColors,
-                                    startY = size.height / 2,
-                                ),
-                            )
-                        }
+                        .then(
+                            if (hasTransparentCanvas) {
+                                Modifier.featherArtwork(startYRatio = 0.50f)
+                            } else {
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = backdropGradientColors,
+                                            startY = size.height / 2,
+                                        ),
+                                    )
+                                }
+                            },
+                        )
                         .background(MaterialTheme.colorScheme.surfaceTint.copy(alpha = 0.4f))
                         .blur(7.dp)
                         .alpha(0.24f),
                 )
-            } else {
+            } else if (!hasTransparentCanvas) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -226,7 +286,7 @@ fun NovelInfoBox(
 
         // Novel & source info
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-            if (detailsPageLayout == 0) {
+            if (detailsPageLayout == 0 || detailsPageLayout == 3) {
                 NovelAndSourceTitlesNuvioHero(
                     appBarPadding = appBarPadding,
                     novel = novel,
