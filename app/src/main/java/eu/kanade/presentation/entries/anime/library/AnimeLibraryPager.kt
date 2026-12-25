@@ -79,11 +79,12 @@ fun AnimeLibraryPager(
             }
 
             val displayMode by getDisplayMode(page)
+            val safeDisplayMode: LibraryDisplayMode? = displayMode
             val configuration = LocalConfiguration.current
             val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val columns by remember(isLandscape) { getColumnsForOrientation(isLandscape) }
 
-            when (displayMode) {
+            when (safeDisplayMode) {
                 LibraryDisplayMode.List -> {
                     AnimeLibraryList(
                         items = library,
@@ -102,7 +103,7 @@ fun AnimeLibraryPager(
                 LibraryDisplayMode.CompactGrid, LibraryDisplayMode.CoverOnlyGrid -> {
                     AnimeLibraryCompactGrid(
                         items = library,
-                        showTitle = displayMode is LibraryDisplayMode.CompactGrid,
+                        showTitle = safeDisplayMode is LibraryDisplayMode.CompactGrid,
                         columns = columns,
                         contentPadding = contentPadding,
                         selection = selectedAnime,
@@ -125,7 +126,22 @@ fun AnimeLibraryPager(
                         onClickContinueWatching = onClickContinueWatching,
                         searchQuery = searchQuery,
                         onGlobalSearchClicked = onGlobalSearchClicked,
-                        usePanoramaCover = displayMode == LibraryDisplayMode.ComfortableGridPanorama,
+                        usePanoramaCover = safeDisplayMode == LibraryDisplayMode.ComfortableGridPanorama,
+                    )
+                }
+
+                else -> {
+                    AnimeLibraryCompactGrid(
+                        items = library,
+                        showTitle = true,
+                        columns = columns,
+                        contentPadding = contentPadding,
+                        selection = selectedAnime,
+                        onClick = onClickAnime,
+                        onClickContinueWatching = onClickContinueWatching,
+                        onLongClick = onLongClickAnime,
+                        searchQuery = searchQuery,
+                        onGlobalSearchClicked = onGlobalSearchClicked,
                     )
                 }
             }

@@ -85,7 +85,7 @@ fun Manga.hasCustomCover(
     coverCache: CoverCache = Injekt.get(),
     getCustomMangaInfo: GetCustomMangaInfo = Injekt.get(),
 ): Boolean {
-    return coverCache.getCustomCoverFile(id).exists() ||
+    return coverCache.hasCustomCover(id) ||
         !getCustomMangaInfo.get(id)?.thumbnailUrl.isNullOrBlank()
 }
 

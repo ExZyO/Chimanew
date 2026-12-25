@@ -24,6 +24,11 @@ class DebugNetworkHealthTracker(
     private val recentRequests = ConcurrentHashMap<String, Long>()
 
     fun recordRequestStart(method: String, url: String): DuplicateCheckResult {
+        // Ignore DNS-over-HTTPS queries and GraphQL POST endpoints whose distinct queries share one URL
+        if (isIgnoredForDuplicateCheck(method, url)) {
+            return DuplicateCheckResult(isDuplicate = false, deltaMs = -1L)
+        }
+
         val now = clockMs()
         val key = "${method.uppercase()} $url"
         val previous = recentRequests.put(key, now)
@@ -40,6 +45,12 @@ class DebugNetworkHealthTracker(
             }
         }
         return DuplicateCheckResult(isDuplicate = false, deltaMs = -1L)
+    }
+
+    private fun isIgnoredForDuplicateCheck(method: String, url: String): Boolean {
+        if (url.contains("/dns-query", ignoreCase = true)) return true
+        if (method.equals("POST", ignoreCase = true) && url.contains("graphql", ignoreCase = true)) return true
+        return false
     }
 
     fun isSlow(elapsedMs: Long): Boolean = elapsedMs >= slowThresholdMs

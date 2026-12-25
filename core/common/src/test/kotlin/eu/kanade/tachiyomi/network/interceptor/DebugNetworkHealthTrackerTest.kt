@@ -64,4 +64,21 @@ class DebugNetworkHealthTrackerTest {
         tracker.recordRequestStart("GET", "https://api.example.com/fresh")
         assertEquals(1, tracker.trackedCount())
     }
+
+    @Test
+    fun `ignores DNS-over-HTTPS and GraphQL POST endpoints for duplicate detection`() {
+        var now = 10_000L
+        val tracker = DebugNetworkHealthTracker(
+            duplicateWindowMs = 2_000L,
+            clockMs = { now },
+        )
+
+        assertFalse(tracker.recordRequestStart("GET", "https://cloudflare-dns.com/dns-query?dns=abc").isDuplicate)
+        now += 10L
+        assertFalse(tracker.recordRequestStart("GET", "https://cloudflare-dns.com/dns-query?dns=abc").isDuplicate)
+
+        assertFalse(tracker.recordRequestStart("POST", "https://graphql.anilist.co/").isDuplicate)
+        now += 50L
+        assertFalse(tracker.recordRequestStart("POST", "https://graphql.anilist.co/").isDuplicate)
+    }
 }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -134,8 +136,12 @@ class AnilistCoverRepository(
             .build()
     }
 
+    private val requestSemaphore = Semaphore(2)
+
     init {
-        loadFromDisk()
+        scope.launch {
+            loadFromDisk()
+        }
     }
 
     private fun loadFromDisk() {
@@ -318,10 +324,13 @@ class AnilistCoverRepository(
     suspend fun fetchByMalId(malId: Long, isAnime: Boolean = false): AnilistMediaArtwork? {
         if (malId <= 0) return null
         malCache[malId]?.let { return it }
-        awaitRateLimit()
+        if (isRateLimited()) return null
 
         val typeStr = if (isAnime) "ANIME" else "MANGA"
-        return withContext(Dispatchers.IO) {
+        return requestSemaphore.withPermit {
+            malCache[malId]?.let { return@withPermit it }
+            if (isRateLimited()) return@withPermit null
+            withContext(Dispatchers.IO) {
             try {
                 val query = """
                     query (${'$'}idMal: Int) {
@@ -408,6 +417,7 @@ class AnilistCoverRepository(
             } catch (e: Exception) {
                 handleException(e, "fetchByMalId($malId)")
                 null
+            }
             }
         }
     }
@@ -641,10 +651,16 @@ class AnilistCoverRepository(
         if (!isAnime) {
             titleCache[title]?.let { return it }
         }
-        awaitRateLimit()
+        if (isRateLimited()) return null
 
         val typeStr = if (isAnime) "ANIME" else "MANGA"
-        return withContext(Dispatchers.IO) {
+        return requestSemaphore.withPermit {
+            titleCache[cacheKey]?.let { return@withPermit it }
+            if (!isAnime) {
+                titleCache[title]?.let { return@withPermit it }
+            }
+            if (isRateLimited()) return@withPermit null
+            withContext(Dispatchers.IO) {
             try {
                 val query = """
                     query (${'$'}title: String) {
@@ -753,6 +769,7 @@ class AnilistCoverRepository(
             } catch (e: Exception) {
                 handleException(e, "fetchByTitle($title)")
                 null
+            }
             }
         }
     }

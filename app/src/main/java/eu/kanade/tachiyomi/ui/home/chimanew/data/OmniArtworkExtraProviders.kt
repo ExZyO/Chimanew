@@ -58,12 +58,20 @@ class OmniArtworkExtraProviders(
     private val ranobeCache = ConcurrentHashMap<String, List<ArtworkCoverOption>>()
     private val wikidataCache = ConcurrentHashMap<String, List<String>>()
 
+    // Circuit breaker for unreachable/blocked ComicK host: after 2 consecutive timeouts/IO errors,
+    // pause ComicK lookups for 5 minutes instead of burning 4s sockets on every entry.
+    @Volatile
+    private var comickBlockedUntilMs: Long = 0L
+    private val comickConsecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun clearCache() {
         comickCache.clear()
         jikanCache.clear()
         adaptationBannerCache.clear()
         ranobeCache.clear()
         wikidataCache.clear()
+        comickBlockedUntilMs = 0L
+        comickConsecutiveFailures.set(0)
     }
 
     private fun JsonElement?.cleanString(): String? {
@@ -77,6 +85,7 @@ class OmniArtworkExtraProviders(
         val key = title.trim().lowercase()
         if (key.isBlank()) return emptyList()
         comickCache[key]?.let { return it }
+        if (System.currentTimeMillis() < comickBlockedUntilMs) return emptyList()
 
         return withContext(Dispatchers.IO) {
             try {
@@ -89,16 +98,18 @@ class OmniArtworkExtraProviders(
                 val matchTargets = queries.distinct()
 
                 for (q in queries) {
+                    if (System.currentTimeMillis() < comickBlockedUntilMs) break
                     val encoded = URLEncoder.encode(q, "UTF-8")
                     val url = "https://api.comick.io/v1.0/search?q=$encoded&limit=6"
                     val request = GET(
                         url,
                         headers = Headers.Builder()
-                            .add("User-Agent", "ExZyO/Chimanew/2.6.92 (Android)")
+                            .add("User-Agent", "ExZyO/Chimanew/2.6.94 (Android)")
                             .add("Referer", "https://comick.io")
                             .build(),
                     )
                     fastClient.newCall(request).await().use { response ->
+                        comickConsecutiveFailures.set(0)
                         if (!response.isSuccessful) return@use
                         val responseStr = response.body.string()
                         if (responseStr.isBlank()) return@use
@@ -138,6 +149,9 @@ class OmniArtworkExtraProviders(
                 candidates
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (comickConsecutiveFailures.incrementAndGet() >= 2) {
+                    comickBlockedUntilMs = System.currentTimeMillis() + 300_000L
+                }
                 emptyList()
             }
         }

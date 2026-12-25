@@ -32,9 +32,9 @@ class CoverCache(private val context: Context) {
     /**
      * Cache directory used for cache management.
      */
-    private val cacheDir = getCacheDir(COVERS_DIR)
+    private val cacheDir by lazy { getCacheDir(COVERS_DIR) }
 
-    private val customCoverCacheDir = getCacheDir(CUSTOM_COVERS_DIR)
+    private val customCoverCacheDir by lazy { getCacheDir(CUSTOM_COVERS_DIR) }
 
     private val customCoverNames = mutableSetOf<String>()
     private val deletedWhileIndexing = mutableSetOf<String>()
@@ -58,8 +58,13 @@ class CoverCache(private val context: Context) {
      */
     fun hasCustomCover(mangaId: Long?): Boolean {
         if (mangaId == null) return false
-        val file = getCustomCoverFile(mangaId)
-        val fileExists = if (!customCoversIndexed) file.exists() else synchronized(customCoverNames) { file.name in customCoverNames }
+        val hashedName = DiskUtil.hashKeyForDisk(mangaId.toString())
+        val fileExists = if (customCoversIndexed) {
+            synchronized(customCoverNames) { hashedName in customCoverNames }
+        } else {
+            // Avoid synchronous main-thread disk I/O before initial IO index finishes (~5ms after boot)
+            false
+        }
         if (fileExists) return true
         val getCustomMangaInfo = runCatching { Injekt.get<GetCustomMangaInfo>() }.getOrNull()
         return !getCustomMangaInfo?.get(mangaId)?.thumbnailUrl.isNullOrBlank()
