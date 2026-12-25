@@ -20,12 +20,9 @@ import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.model.ExtensionStore
@@ -84,6 +81,37 @@ internal object ExtensionLoader {
 
     private const val PRIVATE_EXTENSION_EXTENSION = "ext"
 
+    // Cap concurrent extension DEX/icon loading across all calls.
+    private val loadSemaphore = Semaphore(4)
+
+    // Manga + anime loaders both need the full installed-package list at
+    // startup; share one Binder IPC instead of marshalling it twice.
+    @Volatile
+    private var installedPackagesCache: Pair<Long, List<PackageInfo>>? = null
+
+    fun getInstalledPackages(context: Context): List<PackageInfo> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        installedPackagesCache?.let { (cachedAt, packages) ->
+            if (now - cachedAt < 30_000) return packages
+        }
+        return synchronized(this) {
+            val cached = installedPackagesCache
+            if (cached != null && now - cached.first < 30_000) {
+                cached.second
+            } else {
+                val pkgManager = context.packageManager
+                val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pkgManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(PACKAGE_FLAGS.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgManager.getInstalledPackages(PACKAGE_FLAGS)
+                }.toList()
+                installedPackagesCache = now to packages
+                packages
+            }
+        }
+    }
+
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
     fun installPrivateExtensionFile(context: Context, file: File): Boolean {
@@ -137,14 +165,10 @@ internal object ExtensionLoader {
      *
      * @param context The application context.
      */
-    fun loadExtensions(context: Context): List<LoadResult> {
+    suspend fun loadExtensions(context: Context): List<LoadResult> = coroutineScope {
         val pkgManager = context.packageManager
 
-        val installedPkgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pkgManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(PACKAGE_FLAGS.toLong()))
-        } else {
-            pkgManager.getInstalledPackages(PACKAGE_FLAGS)
-        }
+        val installedPkgs = getInstalledPackages(context)
 
         val sharedExtPkgs = installedPkgs
             .asSequence()
@@ -178,17 +202,15 @@ internal object ExtensionLoader {
                 selectExtensionPackage(sharedPkg, privateByPkg[sharedPkg.packageInfo.packageName])
             }
 
-        if (extPkgs.isEmpty()) return emptyList()
+        if (extPkgs.isEmpty()) return@coroutineScope emptyList()
 
-        // Load each extension concurrently and wait for completion
-        return runBlocking {
-            // KMK -->
-            val extStores = getExtensionStores.get()
-            // KMK <--
-            val loadSemaphore = Semaphore(4)
-            val deferred = extPkgs.map {
-                async {
-                  loadSemaphore.withPermit {
+        // Load each extension concurrently (IO + semaphore cap) and wait
+        // KMK -->
+        val extStores = getExtensionStores.get()
+        // KMK <--
+        extPkgs.map {
+            async(Dispatchers.IO) {
+                loadSemaphore.withPermit {
                     loadExtension(
                         context,
                         it,
@@ -196,11 +218,9 @@ internal object ExtensionLoader {
                         extStores,
                         // KMK <--
                     )
-                  }
                 }
             }
-            deferred.awaitAll()
-        }
+        }.awaitAll()
     }
 
     /**
