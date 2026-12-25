@@ -371,6 +371,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        if (BuildConfig.DEBUG) {
+            ChimanewDebugWatchdog.logHealthSummaryOnPause()
+        }
         ScreenLookupServiceState.isEntryInProgress = false
         SecureActivityDelegate.onApplicationStopped()
         Injekt.get<chimahon.sync.drive.DriveSyncDebouncer>().flushPendingToBackground(this)

@@ -145,8 +145,14 @@ object ChimanewDiagnostics {
     }
 
     fun exportText(): String {
-        return synchronized(lock) {
+        val body = synchronized(lock) {
             buffer.joinToString("\n") { it.toFormattedString() }
+        }
+        return if (BuildConfig.DEBUG) {
+            val header = "=== BACKGROUND HEALTH SUMMARY (DEBUG) === ImageCache(${ChimanewDebugWatchdog.imageCounters.summary()})"
+            if (body.isBlank()) header else "$header\n$body"
+        } else {
+            body
         }
     }
 }

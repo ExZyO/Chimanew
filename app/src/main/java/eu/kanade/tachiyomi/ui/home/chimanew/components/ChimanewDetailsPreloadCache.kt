@@ -10,8 +10,8 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
-import eu.kanade.domain.entries.anime.interactor.GetAvailableAnimeScanlators
-import eu.kanade.domain.entries.anime.interactor.GetExcludedAnimeScanlators
+import eu.kanade.domain.episode.interactor.GetAvailableAnimeScanlators
+import eu.kanade.domain.episode.interactor.GetExcludedAnimeScanlators
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.tachiyomi.animesource.AnimeSource
@@ -37,7 +37,7 @@ import tachiyomi.domain.entries.anime.interactor.GetAnimeWithEpisodes
 import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.entries.anime.model.SeasonAnime
 import tachiyomi.domain.entries.anime.repository.AnimeRepository
-import tachiyomi.domain.items.episode.model.Episode
+import tachiyomi.domain.episode.model.Episode
 import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.interactor.GetMergedMangaById

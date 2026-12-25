@@ -144,6 +144,17 @@ object ChimanewDebugWatchdog {
     fun createImageTelemetryListener(): EventListener = ChimanewImageTelemetryEventListener(imageCounters)
 
     /**
+     * Prints the cumulative Background Health Summary totals to logcat & diagnostics when the
+     * Debug app is paused/backgrounded so PC log capture scripts get 100% of totals automatically.
+     */
+    fun logHealthSummaryOnPause() {
+        if (!BuildConfig.DEBUG) return
+        val summary = "=== BACKGROUND HEALTH SUMMARY (DEBUG) === ImageCache(${imageCounters.summary()})"
+        Log.i(TAG, "[HealthSummary] $summary")
+        ChimanewDiagnostics.logHealth("HealthSummary", summary)
+    }
+
+    /**
      * Records a background exception that would otherwise be swallowed silently.
      * No-op in release builds unless user explicitly enables diagnostics.
      */
