@@ -175,13 +175,13 @@ fun AnimeInfoBox(
     )
     val hasManualFraming = hasManualBannerFraming(bannerFocalX, bannerFocalY, bannerZoom)
     val smartFocus = rememberBackdropFocusState(
-        model = chosenArtworkModel,
+        cacheKey = chosenArtworkModel as? String,
         enabled = heroSmartFraming && !hasManualFraming && chosenArtworkModel != null,
     )
     val bannerAlignment = if (hasManualFraming) {
         manualBannerAlignment(bannerFocalX, bannerFocalY)
     } else if (heroSmartFraming) {
-        smartFocus.focusedAlignment()
+        smartFocus.focusedAlignment(Alignment.Center)
     } else {
         Alignment.Center
     }
