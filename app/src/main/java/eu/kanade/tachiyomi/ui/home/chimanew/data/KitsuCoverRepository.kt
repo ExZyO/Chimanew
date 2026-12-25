@@ -23,18 +23,28 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 data class KitsuMediaArtwork(
     val bannerUrl: String? = null,
     val posterUrl: String? = null,
     val score10: Float? = null,
     val score100: Int? = null,
+    val extraBanners: List<String> = emptyList(),
+    val extraPosters: List<String> = emptyList(),
 )
 
 class KitsuCoverRepository(
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    rawClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
     private val json: Json = Injekt.get(),
 ) {
+    private val client: OkHttpClient by lazy {
+        rawClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
     private val titleCache = ConcurrentHashMap<String, KitsuMediaArtwork>()
     private val idCache = ConcurrentHashMap<Long, KitsuMediaArtwork>()
 
@@ -128,9 +138,9 @@ class KitsuCoverRepository(
                 }
 
                 val candidateSummaries = mutableListOf<String>()
-                val matchedObj = dataArr.firstNotNullOfOrNull { item ->
-                    val obj = item as? JsonObject ?: return@firstNotNullOfOrNull null
-                    val attrs = obj["attributes"] as? JsonObject ?: return@firstNotNullOfOrNull null
+                val matchedAttrsList = dataArr.mapNotNull { item ->
+                    val obj = item as? JsonObject ?: return@mapNotNull null
+                    val attrs = obj["attributes"] as? JsonObject ?: return@mapNotNull null
                     val canonical = attrs["canonicalTitle"]?.jsonPrimitive?.contentOrNull
                     val titlesList = (attrs["titles"] as? JsonObject)?.values?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
                     val abbrevList = (attrs["abbreviatedTitles"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
@@ -140,7 +150,7 @@ class KitsuCoverRepository(
                     if (isTitleMatch(title, candidateTitles)) attrs else null
                 }
 
-                if (matchedObj == null) {
+                if (matchedAttrsList.isEmpty()) {
                     val empty = KitsuMediaArtwork()
                     titleCache[cacheKey] = empty
                     if (!isAnime) titleCache[title] = empty
@@ -150,17 +160,34 @@ class KitsuCoverRepository(
                     return@withContext null
                 }
 
-                val bannerUrl = (matchedObj["coverImage"] as? JsonObject)?.let {
-                    it["original"]?.jsonPrimitive?.contentOrNull ?: it["large"]?.jsonPrimitive?.contentOrNull
-                }
-                val posterUrl = (matchedObj["posterImage"] as? JsonObject)?.let {
-                    it["original"]?.jsonPrimitive?.contentOrNull ?: it["large"]?.jsonPrimitive?.contentOrNull
-                }
-                val avgRating = matchedObj["averageRating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()
-                val score10 = avgRating?.let { it / 10f }
-                val score100 = avgRating?.toInt()
+                val matchedObj = matchedAttrsList.first()
+                val allBanners = matchedAttrsList.mapNotNull { attrs ->
+                    (attrs["coverImage"] as? JsonObject)?.let {
+                        it["original"]?.jsonPrimitive?.contentOrNull.cleanString()
+                            ?: it["large"]?.jsonPrimitive?.contentOrNull.cleanString()
+                    }
+                }.distinct()
+                val allPosters = matchedAttrsList.mapNotNull { attrs ->
+                    (attrs["posterImage"] as? JsonObject)?.let {
+                        it["original"]?.jsonPrimitive?.contentOrNull.cleanString()
+                            ?: it["large"]?.jsonPrimitive?.contentOrNull.cleanString()
+                    }
+                }.distinct()
 
-                val artwork = KitsuMediaArtwork(bannerUrl, posterUrl, score10, score100)
+                val bannerUrl = allBanners.firstOrNull()
+                val posterUrl = allPosters.firstOrNull()
+                val avgRating = matchedObj["averageRating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()
+                val score10 = avgRating?.let { it / 10f }?.takeIf { it > 0f }
+                val score100 = avgRating?.toInt()?.takeIf { it > 0 }
+
+                val artwork = KitsuMediaArtwork(
+                    bannerUrl = bannerUrl,
+                    posterUrl = posterUrl,
+                    score10 = score10,
+                    score100 = score100,
+                    extraBanners = allBanners.drop(1),
+                    extraPosters = allPosters.drop(1),
+                )
                 titleCache[cacheKey] = artwork
                 if (!isAnime) titleCache[title] = artwork
                 ChimanewDiagnostics.log(DiagnosticCategory.NETWORK, "Kitsu") {

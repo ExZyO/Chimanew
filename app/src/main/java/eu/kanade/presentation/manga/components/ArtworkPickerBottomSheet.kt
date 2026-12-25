@@ -51,6 +51,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -166,7 +167,11 @@ fun ArtworkPickerBottomSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var isApplying by remember { mutableStateOf(false) }
-    var artwork by remember { mutableStateOf<UnifiedArtwork?>(null) }
+    val initialCached = remember(manga.id) {
+        val t = manga.ogTitle ?: manga.title
+        waterfallRepo.getCached(t, defaultCoverUrl = manga.thumbnailUrl, mangaId = manga.id)
+    }
+    var artwork by remember(manga.id) { mutableStateOf(initialCached) }
     val failedCandidateUrls = remember(manga.id) { mutableStateMapOf<String, Boolean>() }
 
     val fetchArtwork: (Boolean) -> Unit = { force ->
@@ -190,13 +195,19 @@ fun ArtworkPickerBottomSheet(
                     defaultCoverUrl = manga.thumbnailUrl,
                     forceRefresh = force,
                     altTitle = altTitle,
+                    onProgress = { partial ->
+                        scope.launch(Dispatchers.Main) {
+                            artwork = partial
+                        }
+                    },
                 )
-                artwork = res
+                withContext(Dispatchers.Main) {
+                    artwork = res
+                }
             }
             isLoading = false
             if (force) {
                 failedCandidateUrls.clear()
-                context.imageLoader.memoryCache?.clear()
                 context.toast("Artwork refreshed")
             }
         }
@@ -404,6 +415,16 @@ fun ArtworkPickerBottomSheet(
                                 maxLines = 1,
                             )
                         },
+                    )
+                }
+
+                if (isLoading && artwork != null) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(2.dp),
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
 

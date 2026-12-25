@@ -60,6 +60,8 @@ import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewHomeScreenModel
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
+import eu.kanade.tachiyomi.ui.home.chimanew.components.SiblingDetailPreviewHost
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.presentation.manga.components.ScanlatorFilterDialog
 import eu.kanade.presentation.manga.components.SetIntervalDialog
@@ -146,8 +148,15 @@ class MangaScreen(
 
     @Composable
     override fun Content() {
+        val loadingPreview = remember(mangaId) {
+            ChimanewDetailsNavigationContext.getMangaEntry(mangaId)
+        }
         if (!ifSourcesLoaded()) {
-            LoadingScreen()
+            if (loadingPreview != null) {
+                SiblingDetailPreviewHost(entry = loadingPreview)
+            } else {
+                LoadingScreen()
+            }
             return
         }
 
@@ -168,7 +177,11 @@ class MangaScreen(
         val state by screenModel.state.collectAsStateWithLifecycle()
 
         if (state is MangaScreenModel.State.Loading) {
-            LoadingScreen()
+            if (loadingPreview != null) {
+                SiblingDetailPreviewHost(entry = loadingPreview)
+            } else {
+                LoadingScreen()
+            }
             return
         }
 

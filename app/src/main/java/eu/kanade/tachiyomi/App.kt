@@ -258,9 +258,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             chimahon.DictionaryRepository.migrateFlatDictionaries(dictionariesDir)
         }
         // One-time, off the main thread: record the kinds of entries each dictionary serves and drop
-        // the duplicate folder copies older builds made. It writes a marker and never runs again.
+        // the duplicate folder copies older builds made. Guard with marker check before touching
+        // DictionaryRepository / HoshiDicts so libdictionary_core.so is not eagerly loaded on cold start.
         scope.launch(Dispatchers.IO) {
-            chimahon.DictionaryRepository.ensureDictionaryTypes(dictionariesDir)
+            if (dictionariesDir.isDirectory && !File(dictionariesDir, chimahon.dictionary.DICTIONARY_TYPES_MARKER).exists()) {
+                chimahon.DictionaryRepository.ensureDictionaryTypes(dictionariesDir)
+            }
         }
         // Chimahon <--
     }
@@ -317,7 +320,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.28)
+                    .maxSizePercent(context, 0.16)
                     .build(),
             )
 

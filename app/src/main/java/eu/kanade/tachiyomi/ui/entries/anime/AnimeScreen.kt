@@ -45,6 +45,8 @@ import eu.kanade.presentation.entries.anime.components.AnimeArtworkPickerBottomS
 import eu.kanade.presentation.entries.anime.components.AnimeImagesDialog
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewHomeScreenModel
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
+import eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsNavigationContext
+import eu.kanade.tachiyomi.ui.home.chimanew.components.SiblingDetailPreviewHost
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import coil3.imageLoader
@@ -103,8 +105,15 @@ class AnimeScreen(
 
     @Composable
     override fun Content() {
+        val loadingPreview = remember(animeId) {
+            ChimanewDetailsNavigationContext.getAnimeEntry(animeId)
+        }
         if (!ifAnimeSourcesLoaded()) {
-            LoadingScreen()
+            if (loadingPreview != null) {
+                SiblingDetailPreviewHost(entry = loadingPreview)
+            } else {
+                LoadingScreen()
+            }
             return
         }
 
@@ -119,7 +128,11 @@ class AnimeScreen(
         val state by screenModel.state.collectAsStateWithLifecycle()
 
         if (state is AnimeScreenModel.State.Loading) {
-            LoadingScreen()
+            if (loadingPreview != null) {
+                SiblingDetailPreviewHost(entry = loadingPreview)
+            } else {
+                LoadingScreen()
+            }
             return
         }
 

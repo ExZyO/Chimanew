@@ -175,7 +175,7 @@ fun AnimeInfoBox(
         model = chosenArtworkModel,
         widthPx = bannerW,
         heightPx = bannerH,
-        crossfade = true,
+        crossfade = false,
     )
     val hasManualFraming = hasManualBannerFraming(bannerFocalX, bannerFocalY, bannerZoom)
     val smartFocus = rememberBackdropFocusState(

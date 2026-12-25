@@ -3,6 +3,9 @@ package eu.kanade.presentation.util
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.remember
@@ -69,10 +72,18 @@ fun DefaultNavigatorScreenTransition(
     ScreenTransition(
         navigator = navigator,
         transition = {
-            materialSharedAxisX(
-                forward = navigator.lastEvent != StackEvent.Pop,
-                slideDistance = slideDistance,
-            )
+            val isSiblingDetailsReplace = navigator.lastEvent == StackEvent.Replace && (
+                (initialState is eu.kanade.tachiyomi.ui.manga.MangaScreen && targetState is eu.kanade.tachiyomi.ui.manga.MangaScreen) ||
+                    (initialState is eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen && targetState is eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen)
+                )
+            if (isSiblingDetailsReplace) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                materialSharedAxisX(
+                    forward = navigator.lastEvent != StackEvent.Pop,
+                    slideDistance = slideDistance,
+                )
+            }
         },
         modifier = modifier,
     )

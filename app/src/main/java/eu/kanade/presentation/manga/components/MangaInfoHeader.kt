@@ -508,7 +508,7 @@ fun MangaInfoBox(
                             shape = coverShape,
                             data = ImageRequest.Builder(LocalContext.current)
                                 .data(effectiveCoverModel)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = stringResource(MR.strings.manga_cover),
                             onClick = onCoverClick,
@@ -526,7 +526,7 @@ fun MangaInfoBox(
                             shape = coverShape,
                             data = ImageRequest.Builder(LocalContext.current)
                                 .data(effectiveCoverModel)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = stringResource(MR.strings.manga_cover),
                             onClick = onCoverClick,
@@ -1528,7 +1528,7 @@ private fun MangaAndSourceTitlesNuvioHero(
                 .clip(RoundedCornerShape(coverCorner)),
             data = ImageRequest.Builder(LocalContext.current)
                 .data(coverModel)
-                .crossfade(true)
+                .crossfade(false)
                 .build(),
             contentDescription = stringResource(MR.strings.manga_cover),
             onClick = onCoverClick,

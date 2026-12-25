@@ -643,6 +643,7 @@ class ArtworkWaterfallRepository(
         altTitle: String? = null,
         categoryIds: List<Long>? = null,
         mediaType: Int = MEDIA_TYPE_MANGA,
+        onProgress: ((UnifiedArtwork) -> Unit)? = null,
     ): UnifiedArtwork = withContext(Dispatchers.IO) {
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return@withContext UnifiedArtwork()
@@ -764,8 +765,19 @@ class ArtworkWaterfallRepository(
                             banners.add(it)
                             bannerOptions.add(ArtworkBannerOption(it, "KITSU"))
                         }
+                        kitsuArt?.extraBanners?.forEach { extraBanner ->
+                            if (extraBanner.isNotBlank()) {
+                                banners.add(extraBanner)
+                                bannerOptions.add(ArtworkBannerOption(extraBanner, "KITSU"))
+                            }
+                        }
                         kitsuArt?.posterUrl?.takeIf { it.isNotBlank() }?.let {
                             covers.add(ArtworkCoverOption(url = it, source = "Kitsu", subtitle = "Key Visual"))
+                        }
+                        kitsuArt?.extraPosters?.forEachIndexed { idx, extraPoster ->
+                            if (extraPoster.isNotBlank()) {
+                                covers.add(ArtworkCoverOption(url = extraPoster, source = "Kitsu", subtitle = "Key Visual #${idx + 2}"))
+                            }
                         }
                         if (kitsuArt?.score10 != null && kitsuArt.score100 != null) {
                             ratings.add(CommunityRating(score10 = kitsuArt.score10, score100 = kitsuArt.score100, source = "Kitsu"))
@@ -914,9 +926,13 @@ class ArtworkWaterfallRepository(
             }
         }
 
-        // Coalesce concurrent requests for the same title so recompositions/scrolling never spawn duplicate cancelled network waterfalls
+        // Coalesce concurrent requests for the same title so recompositions/scrolling never spawn duplicate cancelled network waterfalls.
+        // If caller wants live streaming (onProgress != null), emit cached snapshot immediately and run with live callbacks when forced.
         val inFlightKey = "$cacheKey|${requestedProviders.sorted().joinToString(",")}"
-        val existingDeferred = if (!forceRefresh) inFlightResolutions[inFlightKey]?.takeIf { it.isActive } else null
+        if (cachedEntry != null && onProgress != null) {
+            onProgress(getEffectiveArtwork(cachedEntry, defaultCoverUrl, mangaId, effCategories, mediaType, entryTitle = title))
+        }
+        val existingDeferred = if (!forceRefresh && onProgress == null) inFlightResolutions[inFlightKey]?.takeIf { it.isActive } else null
         if (existingDeferred != null) {
             val sharedRaw = existingDeferred.await()
             return@withContext getEffectiveArtwork(sharedRaw, defaultCoverUrl, mangaId, effCategories, mediaType, entryTitle = title)
@@ -983,10 +999,31 @@ class ArtworkWaterfallRepository(
                 } catch (_: Exception) {}
             }
 
+            val mergeLock = Any()
             val banners = mutableListOf<String>()
             val bannerOptions = mutableListOf<ArtworkBannerOption>()
             val covers = mutableListOf<ArtworkCoverOption>()
             val ratings = mutableListOf<CommunityRating>()
+            if (!defaultCoverUrl.isNullOrBlank()) {
+                covers.add(ArtworkCoverOption(url = defaultCoverUrl, source = "Default", subtitle = "Source Cover"))
+                bannerOptions.add(ArtworkBannerOption(url = defaultCoverUrl, source = "DEFAULT"))
+            }
+
+            fun emitProgressSnapshot() {
+                val cb = onProgress ?: return
+                val snapshot = synchronized(mergeLock) {
+                    UnifiedArtwork(
+                        bannerUrl = null,
+                        posterUrl = null,
+                        allAvailableBanners = (banners + (cachedEntry?.allAvailableBanners ?: emptyList())).distinct(),
+                        allAvailableCovers = (covers + (cachedEntry?.allAvailableCovers ?: emptyList())).distinctBy { it.url },
+                        bannerOptions = (bannerOptions + (cachedEntry?.bannerOptions ?: emptyList())).distinctBy { it.url },
+                        ratings = (ratings + (cachedEntry?.ratings ?: emptyList())).distinctBy { it.source },
+                        queriedProviders = (cachedEntry?.queriedProviders ?: emptySet()),
+                    )
+                }
+                cb(getEffectiveArtwork(snapshot, defaultCoverUrl, mangaId, effCategories, mediaType, entryTitle = title))
+            }
 
             // 1. ANILIST (Primary metadata & Rosetta Stone bridge for native Hangul/Hanzi/Japanese names + exact AniList/MAL IDs)
             val shouldQueryAniList = ("ANILIST" in missingProviders) ||
@@ -1031,30 +1068,32 @@ class ArtworkWaterfallRepository(
                 effectiveMalId = alArt.malId
             }
 
+            if (isAniListRequested && "ANILIST" in missingProviders) {
+                var addedAniList = false
+                synchronized(mergeLock) {
+                    alArt?.bannerUrl?.takeIf { it.isNotBlank() }?.let {
+                        banners.add(it)
+                        bannerOptions.add(ArtworkBannerOption(it, "ANILIST"))
+                        addedAniList = true
+                    }
+                    alArt?.extraLargeCoverUrl?.takeIf { it.isNotBlank() }?.let {
+                        covers.add(ArtworkCoverOption(url = it, source = "AniList", subtitle = "HD Poster"))
+                        addedAniList = true
+                    }
+                    if (alArt?.score10 != null && alArt.score100 != null) {
+                        ratings.add(CommunityRating(score10 = alArt.score10, score100 = alArt.score100, source = "AniList"))
+                    }
+                }
+                if (addedAniList) emitProgressSnapshot()
+            }
+
             // Wikidata native-title fallback when AniList didn't provide Hangul/Hanzi/Japanese titles
             val wikidataNativeTitles = if (alArt?.nativeTitle.isNullOrBlank() && needsAsianBridge) {
-                withTimeoutOrNull(2500L) { extraProviders.fetchWikidataNativeTitles(title) }.orEmpty()
+                withTimeoutOrNull(2000L) { extraProviders.fetchWikidataNativeTitles(title) }.orEmpty()
             } else {
                 emptyList()
             }
             val allNativeCandidates = listOfNotNull(alArt?.nativeTitle) + (alArt?.synonyms ?: emptyList()) + wikidataNativeTitles
-
-            if (isAniListRequested && "ANILIST" in missingProviders) {
-                alArt?.bannerUrl?.let {
-                    if (it.isNotBlank()) {
-                        banners.add(it)
-                        bannerOptions.add(ArtworkBannerOption(it, "ANILIST"))
-                    }
-                }
-                alArt?.extraLargeCoverUrl?.let {
-                    if (it.isNotBlank()) {
-                        covers.add(ArtworkCoverOption(url = it, source = "AniList", subtitle = "HD Poster"))
-                    }
-                }
-                if (alArt?.score10 != null && alArt.score100 != null) {
-                    ratings.add(CommunityRating(score10 = alArt.score10, score100 = alArt.score100, source = "AniList"))
-                }
-            }
 
             val globalEnglishQuery = listOfNotNull(
                 alArt?.englishTitle?.takeIf { !containsHangul(it) && !containsHanzi(it) && !containsJapanese(it) },
@@ -1062,80 +1101,32 @@ class ArtworkWaterfallRepository(
                 alArt?.romajiTitle?.takeIf { !containsHangul(it) },
             ).firstOrNull()
 
-            // Run ALL secondary providers IN PARALLEL (OmniTrack-style fan-out with per-provider timeout)
+            val japaneseQuery = allNativeCandidates.firstOrNull { containsJapanese(it) }
+                ?: title.takeIf { containsJapanese(it) }
+                ?: alArt?.romajiTitle?.takeIf { !containsHangul(it) }
+                ?: title.takeIf { !containsHangul(it) }
+
+            // Run ALL secondary providers IN PARALLEL and stream each provider live the instant it finishes!
             coroutineScope {
-                val naverDeferred = if (isNaverRequested && "NAVER" in missingProviders) {
-                    val isNotJapanese = alArt?.countryOfOrigin != "JP" && !containsJapanese(title)
-                    val koreanQuery = (allNativeCandidates.firstOrNull { containsHangul(it) }
-                        ?: title.takeIf { containsHangul(it) }
-                        ?: if (isNotJapanese) title else null)
-                    if (koreanQuery != null) {
-                        async {
-                            withTimeoutOrNull(5000L) {
-                                naverRepo.fetchArtwork(koreanQuery, globalQuery = globalEnglishQuery)
-                            }
-                        }
-                    } else null
-                } else null
-
-                val kuaikanDeferred = if (isKuaikanRequested && "KUAIKAN" in missingProviders) {
-                    val isChinese = alArt?.countryOfOrigin == "CN" ||
-                        containsHanzi(title) ||
-                        allNativeCandidates.any { containsHanzi(it) }
-                    val chineseQuery = allNativeCandidates.firstOrNull { containsHanzi(it) }
-                        ?: title.takeIf { containsHanzi(it) }
-                        ?: if (isChinese) title else null
-                    if (chineseQuery != null) {
-                        async {
-                            withTimeoutOrNull(5000L) {
-                                kuaikanRepo.getCached(chineseQuery) ?: kuaikanRepo.fetchArtwork(chineseQuery)
-                            }
-                        }
-                    } else null
-                } else null
-
-                val japaneseQuery = allNativeCandidates.firstOrNull { containsJapanese(it) }
-                    ?: title.takeIf { containsJapanese(it) }
-                    ?: alArt?.romajiTitle?.takeIf { !containsHangul(it) }
-                    ?: title.takeIf { !containsHangul(it) }
-
-                val bookwalkerDeferred = if (isBookWalkerRequested && "BOOKWALKER" in missingProviders && japaneseQuery != null && !containsHangul(japaneseQuery)) {
-                    async {
-                        withTimeoutOrNull(5000L) {
-                            bookwalkerRepo.getCached(japaneseQuery) ?: bookwalkerRepo.fetchArtwork(japaneseQuery)
+                // Jikan / MAL Pictures (usually ~25-150ms!)
+                if (isMalRequested && "MAL" in missingProviders && effectiveMalId != null && effectiveMalId > 0L) {
+                    launch {
+                        val malCovers = withTimeoutOrNull(4500L) {
+                            extraProviders.fetchJikanMangaPictures(effectiveMalId)
+                        }.orEmpty()
+                        if (malCovers.isNotEmpty()) {
+                            synchronized(mergeLock) { covers.addAll(malCovers) }
+                            emitProgressSnapshot()
                         }
                     }
-                } else null
+                }
 
-                val bgmQuery = japaneseQuery
-                    ?: allNativeCandidates.firstOrNull { containsHanzi(it) }
-                    ?: allNativeCandidates.firstOrNull { containsHangul(it) }
-                    ?: title
-                val bangumiDeferred = if (isBangumiRequested && "BANGUMI" in missingProviders && bgmQuery.isNotBlank()) {
-                    async {
-                        withTimeoutOrNull(5000L) {
-                            bangumiRepo.getCached(bgmQuery) ?: bangumiRepo.fetchArtwork(bgmQuery)
-                        }
-                    }
-                } else null
-
-                val kitsuDeferred = if (isKitsuRequested && "KITSU" in missingProviders) {
-                    async {
-                        withTimeoutOrNull(5000L) {
-                            if (effectiveKitsuId != null && effectiveKitsuId > 0) {
-                                kitsuRepo.getCached(effectiveKitsuId) ?: kitsuRepo.fetchByKitsuId(effectiveKitsuId)
-                            } else {
-                                kitsuRepo.getCachedByTitle(title) ?: kitsuRepo.fetchByTitle(title)
-                            }
-                        }
-                    }
-                } else null
-
+                // MangaDex (usually ~150-300ms!)
                 val hasExistingMdCovers = cachedEntry?.allAvailableCovers?.any { it.source.equals("MangaDex", true) } == true
                 val shouldQueryMangaDex = isMangaDexRequested && ("MANGADEX" in missingProviders || !hasExistingMdCovers || forceRefresh)
-                val mangadexDeferred = if (shouldQueryMangaDex) {
-                    async {
-                        withTimeoutOrNull(6000L) {
+                if (shouldQueryMangaDex) {
+                    launch {
+                        val mdArt = withTimeoutOrNull(5500L) {
                             val byId = if (!effectiveMangadexId.isNullOrBlank()) {
                                 if (forceRefresh) mangadexRepo.fetchCoversByMangaId(effectiveMangadexId, forceRefresh = true)
                                 else mangadexRepo.getCached(effectiveMangadexId) ?: mangadexRepo.fetchCoversByMangaId(effectiveMangadexId)
@@ -1157,166 +1148,264 @@ class ArtworkWaterfallRepository(
                                     )
                                 } else null)
                         }
+                        mdArt?.covers?.takeIf { it.isNotEmpty() }?.let { mdCovers ->
+                            synchronized(mergeLock) {
+                                mdCovers.forEach { c ->
+                                    val volPart = c.volume?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) }?.let { "Vol. $it" }
+                                    val locPart = c.locale?.takeIf { it.isNotBlank() }?.uppercase()
+                                    val sub = listOfNotNull(volPart, locPart).joinToString(" ").ifBlank { null }
+                                    covers.add(ArtworkCoverOption(url = c.url, source = "MangaDex", subtitle = sub))
+                                }
+                            }
+                            emitProgressSnapshot()
+                        }
                     }
-                } else null
+                }
 
-                val comickDeferred = if (isComickRequested && "COMICK" in missingProviders) {
-                    async {
-                        withTimeoutOrNull(4500L) {
+                // Kitsu (multi-result, usually ~250ms!)
+                if (isKitsuRequested && "KITSU" in missingProviders) {
+                    launch {
+                        val kitsuArt = withTimeoutOrNull(4500L) {
+                            if (effectiveKitsuId != null && effectiveKitsuId > 0) {
+                                kitsuRepo.getCached(effectiveKitsuId) ?: kitsuRepo.fetchByKitsuId(effectiveKitsuId)
+                            } else {
+                                kitsuRepo.getCachedByTitle(title) ?: kitsuRepo.fetchByTitle(title)
+                            }
+                        }
+                        if (kitsuArt != null) {
+                            var added = false
+                            synchronized(mergeLock) {
+                                kitsuArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
+                                    banners.add(it)
+                                    bannerOptions.add(ArtworkBannerOption(it, "KITSU"))
+                                    added = true
+                                }
+                                kitsuArt.extraBanners.forEach { extraBanner ->
+                                    if (extraBanner.isNotBlank()) {
+                                        banners.add(extraBanner)
+                                        bannerOptions.add(ArtworkBannerOption(extraBanner, "KITSU"))
+                                        added = true
+                                    }
+                                }
+                                kitsuArt.posterUrl?.takeIf { it.isNotBlank() }?.let {
+                                    covers.add(ArtworkCoverOption(url = it, source = "Kitsu", subtitle = "Official Poster"))
+                                    added = true
+                                }
+                                kitsuArt.extraPosters.forEachIndexed { idx, extraPoster ->
+                                    if (extraPoster.isNotBlank()) {
+                                        covers.add(ArtworkCoverOption(url = extraPoster, source = "Kitsu", subtitle = "Official Poster #${idx + 2}"))
+                                        added = true
+                                    }
+                                }
+                                if (kitsuArt.score10 != null && kitsuArt.score100 != null) {
+                                    ratings.add(CommunityRating(score10 = kitsuArt.score10, score100 = kitsuArt.score100, source = "Kitsu"))
+                                }
+                            }
+                            if (added) emitProgressSnapshot()
+                        }
+                    }
+                }
+
+                // ComicK
+                if (isComickRequested && "COMICK" in missingProviders) {
+                    launch {
+                        val comickCovers = withTimeoutOrNull(4500L) {
                             extraProviders.fetchComickCovers(title, effectiveAltTitle ?: alArt?.romajiTitle)
                         }.orEmpty()
+                        if (comickCovers.isNotEmpty()) {
+                            synchronized(mergeLock) { covers.addAll(comickCovers) }
+                            emitProgressSnapshot()
+                        }
                     }
-                } else null
+                }
 
-                val jikanDeferred = if (isMalRequested && "MAL" in missingProviders && effectiveMalId != null && effectiveMalId > 0L) {
-                    async {
-                        withTimeoutOrNull(4500L) {
-                            extraProviders.fetchJikanMangaPictures(effectiveMalId)
-                        }.orEmpty()
-                    }
-                } else null
-
-                // Fetch AniList cross-format adaptation wide banners (e.g. anime banner for manga/manhwa/novels)
-                val adaptationBannerDeferred = if (isAniListRequested && ("ANILIST" in missingProviders || forceRefresh)) {
-                    async {
-                        withTimeoutOrNull(4500L) {
+                // AniList cross-format adaptation wide banners
+                if (isAniListRequested && ("ANILIST" in missingProviders || forceRefresh)) {
+                    launch {
+                        val adaptBanners = withTimeoutOrNull(4500L) {
                             extraProviders.fetchAniListAdaptationBanners(title, alArt?.nativeTitle)
                         }.orEmpty()
+                        if (adaptBanners.isNotEmpty()) {
+                            synchronized(mergeLock) {
+                                adaptBanners.forEach { opt ->
+                                    banners.add(opt.url)
+                                    bannerOptions.add(opt)
+                                }
+                            }
+                            emitProgressSnapshot()
+                        }
                     }
-                } else null
+                }
 
-                val ranobeDeferred = if (isRanobeDbRequested && ("RANOBEDB" in missingProviders || forceRefresh)) {
-                    async {
-                        withTimeoutOrNull(5000L) {
+                // Naver Comic + Webtoons Global
+                if (isNaverRequested && "NAVER" in missingProviders) {
+                    val isNotJapanese = alArt?.countryOfOrigin != "JP" && !containsJapanese(title)
+                    val koreanQuery = (allNativeCandidates.firstOrNull { containsHangul(it) }
+                        ?: title.takeIf { containsHangul(it) }
+                        ?: if (isNotJapanese) title else null)
+                    if (koreanQuery != null) {
+                        launch {
+                            val naverArt = withTimeoutOrNull(5000L) {
+                                naverRepo.fetchArtwork(koreanQuery, globalQuery = globalEnglishQuery)
+                            }
+                            if (naverArt != null) {
+                                var added = false
+                                synchronized(mergeLock) {
+                                    naverArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
+                                        banners.add(it)
+                                        bannerOptions.add(ArtworkBannerOption(it, "NAVER"))
+                                        added = true
+                                    }
+                                    naverArt.extraBanners.forEach { extraBanner ->
+                                        if (extraBanner.isNotBlank()) {
+                                            banners.add(extraBanner)
+                                            bannerOptions.add(ArtworkBannerOption(extraBanner, "NAVER"))
+                                            added = true
+                                        }
+                                    }
+                                    naverArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
+                                        covers.add(ArtworkCoverOption(url = it, source = "Naver", subtitle = "Official Korean Art"))
+                                        added = true
+                                    }
+                                    naverArt.extraCovers.forEach { extraCover ->
+                                        if (extraCover.isNotBlank()) {
+                                            covers.add(ArtworkCoverOption(url = extraCover, source = "Naver", subtitle = "Webtoons Global Art"))
+                                            added = true
+                                        }
+                                    }
+                                }
+                                if (added) emitProgressSnapshot()
+                            }
+                        }
+                    }
+                }
+
+                // Kuaikan Manhua
+                if (isKuaikanRequested && "KUAIKAN" in missingProviders) {
+                    val isChinese = alArt?.countryOfOrigin == "CN" ||
+                        containsHanzi(title) ||
+                        allNativeCandidates.any { containsHanzi(it) }
+                    val chineseQuery = allNativeCandidates.firstOrNull { containsHanzi(it) }
+                        ?: title.takeIf { containsHanzi(it) }
+                        ?: if (isChinese) title else null
+                    if (chineseQuery != null) {
+                        launch {
+                            val kkArt = withTimeoutOrNull(4500L) {
+                                kuaikanRepo.getCached(chineseQuery) ?: kuaikanRepo.fetchArtwork(chineseQuery)
+                            }
+                            if (kkArt != null) {
+                                var added = false
+                                synchronized(mergeLock) {
+                                    kkArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
+                                        banners.add(it)
+                                        bannerOptions.add(ArtworkBannerOption(it, "KUAIKAN"))
+                                        added = true
+                                    }
+                                    kkArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
+                                        covers.add(ArtworkCoverOption(url = it, source = "Kuaikan", subtitle = "Official Chinese Art"))
+                                        added = true
+                                    }
+                                }
+                                if (added) emitProgressSnapshot()
+                            }
+                        }
+                    }
+                }
+
+                // BookWalker Japan (up to 6 volume covers)
+                if (isBookWalkerRequested && "BOOKWALKER" in missingProviders && japaneseQuery != null && !containsHangul(japaneseQuery)) {
+                    launch {
+                        val bwArt = withTimeoutOrNull(4500L) {
+                            bookwalkerRepo.getCached(japaneseQuery) ?: bookwalkerRepo.fetchArtwork(japaneseQuery)
+                        }
+                        if (bwArt != null) {
+                            var added = false
+                            synchronized(mergeLock) {
+                                bwArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
+                                    covers.add(ArtworkCoverOption(url = it, source = "BookWalker", subtitle = "Official Tankōbon Art"))
+                                    added = true
+                                }
+                                bwArt.extraCovers.forEachIndexed { idx, extraUrl ->
+                                    if (extraUrl.isNotBlank()) {
+                                        covers.add(ArtworkCoverOption(url = extraUrl, source = "BookWalker", subtitle = "Tankōbon Edition ${idx + 2}"))
+                                        added = true
+                                    }
+                                }
+                            }
+                            if (added) emitProgressSnapshot()
+                        }
+                    }
+                }
+
+                // Bangumi (up to 4 subjects + anime visual banner)
+                val bgmQuery = japaneseQuery
+                    ?: allNativeCandidates.firstOrNull { containsHanzi(it) }
+                    ?: allNativeCandidates.firstOrNull { containsHangul(it) }
+                    ?: title
+                if (isBangumiRequested && "BANGUMI" in missingProviders && bgmQuery.isNotBlank()) {
+                    launch {
+                        val bgmArt = withTimeoutOrNull(4500L) {
+                            bangumiRepo.getCached(bgmQuery) ?: bangumiRepo.fetchArtwork(bgmQuery)
+                        }
+                        if (bgmArt != null) {
+                            var added = false
+                            synchronized(mergeLock) {
+                                bgmArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
+                                    covers.add(ArtworkCoverOption(url = it, source = "Bangumi", subtitle = "Official Series Art"))
+                                    added = true
+                                }
+                                bgmArt.extraCovers.forEachIndexed { idx, extraUrl ->
+                                    if (extraUrl.isNotBlank()) {
+                                        covers.add(ArtworkCoverOption(url = extraUrl, source = "Bangumi", subtitle = "Series Edition #${idx + 2}"))
+                                        added = true
+                                    }
+                                }
+                                bgmArt.bannerUrl?.takeIf { it.isNotBlank() && it != bgmArt.coverUrl }?.let {
+                                    banners.add(it)
+                                    bannerOptions.add(ArtworkBannerOption(it, "BANGUMI"))
+                                    added = true
+                                }
+                                if (bgmArt.score10 != null && bgmArt.score100 != null) {
+                                    ratings.add(CommunityRating(score10 = bgmArt.score10, score100 = bgmArt.score100, source = "Bangumi"))
+                                }
+                            }
+                            if (added) emitProgressSnapshot()
+                        }
+                    }
+                }
+
+                // RanobeDB Light Novel covers
+                if (isRanobeDbRequested && ("RANOBEDB" in missingProviders || forceRefresh)) {
+                    launch {
+                        val ranobeCovers = withTimeoutOrNull(4500L) {
                             extraProviders.fetchRanobeDbCovers(title, alArt?.nativeTitle)
                         }.orEmpty()
-                    }
-                } else null
-
-                // Await and collect results
-                naverDeferred?.await()?.let { naverArt ->
-                    naverArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
-                        banners.add(it)
-                        bannerOptions.add(ArtworkBannerOption(it, "NAVER"))
-                    }
-                    naverArt.extraBanners.forEach { extraBanner ->
-                        if (extraBanner.isNotBlank()) {
-                            banners.add(extraBanner)
-                            bannerOptions.add(ArtworkBannerOption(extraBanner, "NAVER"))
-                        }
-                    }
-                    naverArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
-                        covers.add(ArtworkCoverOption(url = it, source = "Naver", subtitle = "Official Korean Art"))
-                    }
-                    naverArt.extraCovers.forEach { extraCover ->
-                        if (extraCover.isNotBlank()) {
-                            covers.add(ArtworkCoverOption(url = extraCover, source = "Naver", subtitle = "Webtoons Global Art"))
+                        if (ranobeCovers.isNotEmpty()) {
+                            synchronized(mergeLock) { covers.addAll(ranobeCovers) }
+                            emitProgressSnapshot()
                         }
                     }
                 }
-
-                kuaikanDeferred?.await()?.let { kkArt ->
-                    kkArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
-                        banners.add(it)
-                        bannerOptions.add(ArtworkBannerOption(it, "KUAIKAN"))
-                    }
-                    kkArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
-                        covers.add(ArtworkCoverOption(url = it, source = "Kuaikan", subtitle = "Official Chinese Art"))
-                    }
-                }
-
-                bookwalkerDeferred?.await()?.let { bwArt ->
-                    bwArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
-                        covers.add(ArtworkCoverOption(url = it, source = "BookWalker", subtitle = "Official Tankōbon Art"))
-                    }
-                    bwArt.extraCovers.forEachIndexed { idx, extraUrl ->
-                        if (extraUrl.isNotBlank()) {
-                            covers.add(ArtworkCoverOption(url = extraUrl, source = "BookWalker", subtitle = "Tankōbon Edition ${idx + 2}"))
-                        }
-                    }
-                }
-
-                bangumiDeferred?.await()?.let { bgmArt ->
-                    bgmArt.coverUrl?.takeIf { it.isNotBlank() }?.let {
-                        covers.add(ArtworkCoverOption(url = it, source = "Bangumi", subtitle = "Official Series Art"))
-                    }
-                    bgmArt.extraCovers.forEachIndexed { idx, extraUrl ->
-                        if (extraUrl.isNotBlank()) {
-                            covers.add(ArtworkCoverOption(url = extraUrl, source = "Bangumi", subtitle = "Series Edition #${idx + 2}"))
-                        }
-                    }
-                    bgmArt.bannerUrl?.takeIf { it.isNotBlank() && it != bgmArt.coverUrl }?.let {
-                        banners.add(it)
-                        bannerOptions.add(ArtworkBannerOption(it, "BANGUMI"))
-                    }
-                    if (bgmArt.score10 != null && bgmArt.score100 != null) {
-                        ratings.add(CommunityRating(score10 = bgmArt.score10, score100 = bgmArt.score100, source = "Bangumi"))
-                    }
-                }
-
-                kitsuDeferred?.await()?.let { kitsuArt ->
-                    kitsuArt.bannerUrl?.takeIf { it.isNotBlank() }?.let {
-                        banners.add(it)
-                        bannerOptions.add(ArtworkBannerOption(it, "KITSU"))
-                    }
-                    kitsuArt.posterUrl?.takeIf { it.isNotBlank() }?.let {
-                        covers.add(ArtworkCoverOption(url = it, source = "Kitsu", subtitle = "Official Poster"))
-                    }
-                    if (kitsuArt.score10 != null && kitsuArt.score100 != null) {
-                        ratings.add(CommunityRating(score10 = kitsuArt.score10, score100 = kitsuArt.score100, source = "Kitsu"))
-                    }
-                }
-
-                mangadexDeferred?.await()?.covers?.let { mdCovers ->
-                    mdCovers.forEach { c ->
-                        val volPart = c.volume?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) }?.let { "Vol. $it" }
-                        val locPart = c.locale?.takeIf { it.isNotBlank() }?.uppercase()
-                        val sub = listOfNotNull(volPart, locPart).joinToString(" ").ifBlank { null }
-                        covers.add(ArtworkCoverOption(url = c.url, source = "MangaDex", subtitle = sub))
-                    }
-                }
-
-                comickDeferred?.await()?.let { comickCovers ->
-                    covers.addAll(comickCovers)
-                }
-
-                jikanDeferred?.await()?.let { malCovers ->
-                    covers.addAll(malCovers)
-                }
-
-                adaptationBannerDeferred?.await()?.let { adaptBanners ->
-                    adaptBanners.forEach { opt ->
-                        banners.add(opt.url)
-                        bannerOptions.add(opt)
-                    }
-                }
-
-                ranobeDeferred?.await()?.let { ranobeCovers ->
-                    covers.addAll(ranobeCovers)
-                }
-            }
-
-            if (!defaultCoverUrl.isNullOrBlank()) {
-                covers.add(ArtworkCoverOption(url = defaultCoverUrl, source = "Default", subtitle = "Source Cover"))
-                bannerOptions.add(ArtworkBannerOption(url = defaultCoverUrl, source = "DEFAULT"))
             }
 
             val updatedQueriedProviders = (cachedEntry?.queriedProviders ?: emptySet()) + requestedProviders
-            val mergedBanners = (banners + (cachedEntry?.allAvailableBanners ?: emptyList())).distinct()
-            val mergedCovers = (covers + (cachedEntry?.allAvailableCovers ?: emptyList())).distinctBy { it.url }
-            val mergedBannerOptions = (bannerOptions + (cachedEntry?.bannerOptions ?: emptyList())).distinctBy { it.url }
-            val mergedRatings = (ratings + (cachedEntry?.ratings ?: emptyList())).distinctBy { it.source }
+            val rawResult = synchronized(mergeLock) {
+                val mergedBanners = (banners + (cachedEntry?.allAvailableBanners ?: emptyList())).distinct()
+                val mergedCovers = (covers + (cachedEntry?.allAvailableCovers ?: emptyList())).distinctBy { it.url }
+                val mergedBannerOptions = (bannerOptions + (cachedEntry?.bannerOptions ?: emptyList())).distinctBy { it.url }
+                val mergedRatings = (ratings + (cachedEntry?.ratings ?: emptyList())).distinctBy { it.source }
 
-            val rawResult = UnifiedArtwork(
-                bannerUrl = null,
-                posterUrl = null,
-                allAvailableBanners = mergedBanners,
-                allAvailableCovers = mergedCovers,
-                bannerOptions = mergedBannerOptions,
-                ratings = mergedRatings,
-                queriedProviders = updatedQueriedProviders,
-            )
-            if (mergedBanners.isNotEmpty() || mergedCovers.isNotEmpty() || mergedRatings.isNotEmpty()) {
+                UnifiedArtwork(
+                    bannerUrl = null,
+                    posterUrl = null,
+                    allAvailableBanners = mergedBanners,
+                    allAvailableCovers = mergedCovers,
+                    bannerOptions = mergedBannerOptions,
+                    ratings = mergedRatings,
+                    queriedProviders = updatedQueriedProviders,
+                )
+            }
+            if (rawResult.allAvailableBanners.isNotEmpty() || rawResult.allAvailableCovers.isNotEmpty() || rawResult.ratings.isNotEmpty()) {
                 cache[cacheKey] = rawResult
                 if (mediaType == MEDIA_TYPE_MANGA) {
                     cache[title] = rawResult

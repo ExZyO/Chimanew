@@ -23,6 +23,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 data class KuaikanArtwork(
     val bannerUrl: String? = null,
@@ -32,9 +33,16 @@ data class KuaikanArtwork(
 )
 
 class KuaikanCoverRepository(
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    rawClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
     private val json: Json = Injekt.get(),
 ) {
+    private val client: OkHttpClient by lazy {
+        rawClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
     private val cache = ConcurrentHashMap<String, KuaikanArtwork>()
 
     @Volatile

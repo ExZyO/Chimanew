@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.home.chimanew.data
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.jsonMime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Additional artwork providers ported from OmniTrack:
@@ -34,11 +36,22 @@ import java.util.concurrent.ConcurrentHashMap
  * - AniList cross-format adaptation wide banners (e.g. anime banner for manga/novel)
  * - RanobeDB light novel volume covers
  * - Wikidata native-title Rosetta bridge fallback (Hangul / Hanzi / Japanese)
+ *
+ * Uses a fast-fail OkHttp client (4.5s call timeout) and cancellable suspending calls (`await()`)
+ * so a slow or blocked host can never stall artwork discovery.
  */
 class OmniArtworkExtraProviders(
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    rawClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
     private val json: Json = Injekt.get(),
 ) {
+    private val fastClient: OkHttpClient by lazy {
+        rawClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     private val comickCache = ConcurrentHashMap<String, List<ArtworkCoverOption>>()
     private val jikanCache = ConcurrentHashMap<Long, List<ArtworkCoverOption>>()
     private val adaptationBannerCache = ConcurrentHashMap<String, List<ArtworkBannerOption>>()
@@ -67,7 +80,10 @@ class OmniArtworkExtraProviders(
 
         return withContext(Dispatchers.IO) {
             try {
-                val queries = listOfNotNull(title.trim(), altTitle?.trim()?.takeIf { it.isNotBlank() && !it.equals(title.trim(), ignoreCase = true) })
+                val queries = listOfNotNull(
+                    title.trim(),
+                    altTitle?.trim()?.takeIf { it.isNotBlank() && !it.equals(title.trim(), ignoreCase = true) },
+                )
                 val candidates = mutableListOf<ArtworkCoverOption>()
                 val seenUrls = mutableSetOf<String>()
                 val matchTargets = queries.distinct()
@@ -78,11 +94,11 @@ class OmniArtworkExtraProviders(
                     val request = GET(
                         url,
                         headers = Headers.Builder()
-                            .add("User-Agent", "ExZyO/Chimanew/2.6.91 (Android)")
+                            .add("User-Agent", "ExZyO/Chimanew/2.6.92 (Android)")
                             .add("Referer", "https://comick.io")
                             .build(),
                     )
-                    client.newCall(request).execute().use { response ->
+                    fastClient.newCall(request).await().use { response ->
                         if (!response.isSuccessful) return@use
                         val responseStr = response.body.string()
                         if (responseStr.isBlank()) return@use
@@ -142,10 +158,10 @@ class OmniArtworkExtraProviders(
                         endpoint,
                         headers = Headers.Builder()
                             .add("Accept", "application/json")
-                            .add("User-Agent", "Chimanew/2.6.91 (Android)")
+                            .add("User-Agent", "Chimanew/2.6.92 (Android)")
                             .build(),
                     )
-                    client.newCall(request).execute().use { response ->
+                    fastClient.newCall(request).await().use { response ->
                         if (!response.isSuccessful) return@use
                         val body = response.body.string()
                         if (body.isBlank()) return@use
@@ -204,10 +220,10 @@ class OmniArtworkExtraProviders(
                     }.toString()
                     val request = POST(
                         url = "https://graphql.anilist.co",
-                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.91").build(),
+                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92").build(),
                         body = payload.toRequestBody(jsonMime),
                     )
-                    client.newCall(request).execute().use { resp ->
+                    fastClient.newCall(request).await().use { resp ->
                         if (!resp.isSuccessful) return@use
                         val body = resp.body.string()
                         if (body.isBlank()) return@use
@@ -259,13 +275,13 @@ class OmniArtworkExtraProviders(
                 val baseQuery = cleanQuery.replace(subSeriesRegex, "").trim()
                     .takeIf { it.isNotBlank() && it != cleanQuery }
 
-                fun querySeriesList(q: String): List<JsonObject> {
+                suspend fun querySeriesList(q: String): List<JsonObject> {
                     val encoded = URLEncoder.encode(q, "UTF-8")
                     val req = GET(
                         "https://ranobedb.org/api/v0/series?q=$encoded&limit=8",
-                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.91 (Android)").build(),
+                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92 (Android)").build(),
                     )
-                    return client.newCall(req).execute().use { resp ->
+                    return fastClient.newCall(req).await().use { resp ->
                         if (!resp.isSuccessful) return emptyList()
                         val body = resp.body.string()
                         if (body.isBlank()) return emptyList()
@@ -322,9 +338,9 @@ class OmniArtworkExtraProviders(
 
                 val detailReq = GET(
                     "https://ranobedb.org/api/v0/series/$seriesId",
-                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.91 (Android)").build(),
+                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92 (Android)").build(),
                 )
-                val covers = client.newCall(detailReq).execute().use { resp ->
+                val covers = fastClient.newCall(detailReq).await().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList()
                     val body = resp.body.string()
                     if (body.isBlank()) return@use emptyList()
@@ -374,9 +390,9 @@ class OmniArtworkExtraProviders(
                 val encoded = URLEncoder.encode(title.trim(), "UTF-8")
                 val req = GET(
                     "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=$encoded&language=en&limit=1&format=json",
-                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.91 (Android)").build(),
+                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92 (Android)").build(),
                 )
-                val qid = client.newCall(req).execute().use { resp ->
+                val qid = fastClient.newCall(req).await().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body.string()
                     if (body.isBlank()) return@use null
@@ -390,9 +406,9 @@ class OmniArtworkExtraProviders(
 
                 val entReq = GET(
                     "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=$qid&props=labels&languages=zh|zh-hans|ko|ja&format=json",
-                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.91 (Android)").build(),
+                    headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92 (Android)").build(),
                 )
-                val labelsList = client.newCall(entReq).execute().use { resp ->
+                val labelsList = fastClient.newCall(entReq).await().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList()
                     val body = resp.body.string()
                     if (body.isBlank()) return@use emptyList()

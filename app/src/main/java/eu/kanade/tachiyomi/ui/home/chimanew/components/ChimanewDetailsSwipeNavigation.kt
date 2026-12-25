@@ -59,9 +59,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.size.Scale
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA
@@ -126,6 +130,10 @@ object ChimanewDetailsNavigationContext {
         if (idx < 0 || list.size <= 1) return null to null
         return list.getOrNull(idx - 1) to list.getOrNull(idx + 1)
     }
+
+    fun getMangaEntry(id: Long): SiblingEntryPreview? = mangaEntries.firstOrNull { it.id == id }
+
+    fun getAnimeEntry(id: Long): SiblingEntryPreview? = animeEntries.firstOrNull { it.id == id }
 
     fun adjacentManga(currentId: Long): Pair<Long?, Long?> {
         val (prev, next) = adjacentMangaEntries(currentId)
@@ -261,8 +269,40 @@ fun DetailsBilateralSwipeContainer(
         }
     }
 
-    // Pre-warm blurred sibling backdrops in RAM so they render on Frame 0 when the user starts dragging
-    LaunchedEffect(prevArt?.backdropModel, nextArt?.backdropModel, backgroundMode) {
+    // Pre-warm blurred sibling backdrops AND Coil RAM cache (wide banners + covers)
+    // so dragging and committing onto an adjacent sibling renders on Frame 0 with zero flash or late pop-in.
+    LaunchedEffect(prevArt?.backdropModel, prevArt?.bannerUrl, prevArt?.coverUrl, nextArt?.backdropModel, nextArt?.bannerUrl, nextArt?.coverUrl, backgroundMode) {
+        val loader = SingletonImageLoader.get(context)
+        val (bannerW, bannerH) = computeHeroBannerBoundsPx(context, 380)
+
+        fun warmSiblingImages(art: ResolvedSiblingArt?) {
+            if (art == null) return
+            art.bannerUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(bannerW, bannerH)
+                        .scale(Scale.FILL)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(true)
+                        .crossfade(false)
+                        .build(),
+                )
+            }
+            art.coverUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .allowHardware(true)
+                        .crossfade(false)
+                        .build(),
+                )
+            }
+        }
+
+        warmSiblingImages(prevArt)
+        warmSiblingImages(nextArt)
+
         if (backgroundMode == 0) {
             prevArt?.backdropModel?.let { model ->
                 prefetchArtworkBackdrop(context, model, prevArt.backdropKey)
@@ -457,6 +497,33 @@ fun DetailsBilateralSwipeContainer(
     }
 }
 
+/**
+ * Seamless zero-flash placeholder shown while MangaScreenModel / AnimeScreenModel loads from SQLite
+ * right after a bilateral sibling swipe or direct launch from Home/Library.
+ */
+@Composable
+fun SiblingDetailPreviewHost(
+    entry: SiblingEntryPreview,
+) {
+    val chimanewPreferences = remember { Injekt.get<ChimanewPreferences>() }
+    val waterfallRepo = remember { Injekt.get<ArtworkWaterfallRepository>() }
+    val backgroundMode by chimanewPreferences.detailsBackgroundMode().collectAsState()
+    val useAnilistArtwork by chimanewPreferences.useAnilistArtworkInDetails().collectAsState()
+    val detailsPageLayout by chimanewPreferences.detailsPageLayout().collectAsState()
+    val detailsBackdropArtwork by chimanewPreferences.detailsBackdropArtwork().collectAsState()
+    val detailsAllowCoverFallback by chimanewPreferences.detailsAllowCoverFallback().collectAsState()
+
+    val art = remember(entry, backgroundMode, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback) {
+        resolveSiblingArt(entry, chimanewPreferences, waterfallRepo, useAnilistArtwork, detailsPageLayout, detailsBackdropArtwork, detailsAllowCoverFallback)
+    }
+
+    SiblingDetailPreviewCard(
+        entry = entry,
+        art = art,
+        backgroundMode = backgroundMode,
+    )
+}
+
 @Composable
 private fun SiblingDetailPreviewCard(
     entry: SiblingEntryPreview,
@@ -501,11 +568,17 @@ private fun SiblingDetailPreviewCard(
                         .height(350.dp)
                         .clipToBounds(),
                 ) {
+                    val (bannerW, bannerH) = remember(context) { computeHeroBannerBoundsPx(context, 380) }
+                    val boundedBannerReq = rememberBoundedArtworkRequest(
+                        model = art.bannerUrl,
+                        widthPx = bannerW,
+                        heightPx = bannerH,
+                        scale = Scale.FILL,
+                        allowHardware = true,
+                        crossfade = false,
+                    )
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(art.bannerUrl)
-                            .crossfade(false)
-                            .build(),
+                        model = boundedBannerReq ?: art.bannerUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

@@ -15,6 +15,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 data class BookWalkerArtwork(
     val bannerUrl: String? = null,
@@ -25,8 +26,15 @@ data class BookWalkerArtwork(
 )
 
 class BookWalkerCoverRepository(
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    rawClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
 ) {
+    private val client: OkHttpClient by lazy {
+        rawClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
     private val cache = ConcurrentHashMap<String, BookWalkerArtwork>()
 
     @Volatile
