@@ -742,7 +742,7 @@ fun MangaInfoBox(
                             modifier = Modifier
                                 .matchParentSize()
                                 .let { if (backdropBlur > 0.dp) it.blur(backdropBlur) else it }
-                                .then(if (hasTransparentCanvas) Modifier.featherArtwork(startYRatio = 0.50f) else Modifier)
+                                .then(if (isTransparentCanvas) Modifier.featherArtwork(startYRatio = 0.50f) else Modifier)
                                 .alpha(backdropAlpha),
                         )
                     }
@@ -760,7 +760,7 @@ fun MangaInfoBox(
                             ),
                         )
 
-                        if (!hasTransparentCanvas) {
+                        if (!isTransparentCanvas) {
                             val effectiveBannerHeight: Float = if (bannerAspectRatio > 0f) {
                                 size.width / bannerAspectRatio
                             } else {

@@ -99,7 +99,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 }
             }
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, "SyncService", throwable = e) { "Error syncing with Google Drive: ${e.message}" }
+            logcat(LogPriority.ERROR, throwable = e) { "Error syncing with Google Drive: ${e.message}" }
             throw e
         }
     }
