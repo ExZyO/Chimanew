@@ -3,8 +3,11 @@ package eu.kanade.tachiyomi.ui.home.chimanew.components
 
 import android.content.Context
 import android.util.LruCache
+import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
+import coil3.asDrawable
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
@@ -14,7 +17,9 @@ import eu.kanade.domain.episode.interactor.GetAvailableAnimeScanlators
 import eu.kanade.domain.episode.interactor.GetExcludedAnimeScanlators
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.model.hasCustomCover
+import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.data.coil.getBestColor
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
@@ -23,6 +28,7 @@ import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.home.chimanew.data.CommunityRating
 import eu.kanade.tachiyomi.ui.manga.MergedMangaData
+import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import exh.metadata.metadata.base.FlatMetadata
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.CancellationException
@@ -36,6 +42,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.entries.anime.interactor.GetAnimeWithEpisodes
 import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.entries.anime.model.SeasonAnime
+import tachiyomi.domain.entries.anime.model.asAnimeCover
 import tachiyomi.domain.entries.anime.repository.AnimeRepository
 import tachiyomi.domain.episode.model.Episode
 import tachiyomi.domain.manga.interactor.GetFlatMetadataById
@@ -43,6 +50,7 @@ import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.interactor.GetMergedMangaById
 import tachiyomi.domain.manga.interactor.GetMergedReferencesById
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.anime.service.AnimeSourceManager
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.anime.repository.AnimeTrackRepository
@@ -329,6 +337,35 @@ object ChimanewDetailsPreloadCache {
                 ?: "manga_cover_${preloaded.manga.id}_${preloaded.manga.coverLastModified}"
             prefetchArtworkBackdrop(context, backdropModel, backdropKey)
         }
+        val mangaCover = preloaded.manga.asMangaCover()
+        if (Injekt.get<UiPreferences>().themeCoverBased().get() && mangaCover.vibrantCoverColor == null) {
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val result = loader.execute(
+                        ImageRequest.Builder(context)
+                            .data(preloaded.manga)
+                            .size(160, 240)
+                            .precision(Precision.INEXACT)
+                            .allowHardware(false)
+                            .crossfade(false)
+                            .build(),
+                    )
+                    val bitmap = (result as? SuccessResult)?.image?.asDrawable(context.resources)?.getBitmapOrNull()
+                    if (bitmap != null) {
+                        val palette = Palette.from(bitmap).generate()
+                        if (mangaCover.isMangaFavorite) {
+                            palette.dominantSwatch?.let { swatch ->
+                                mangaCover.dominantCoverColors = swatch.rgb to swatch.titleTextColor
+                            }
+                        }
+                        palette.getBestColor()?.let { vibrantColor ->
+                            mangaCover.vibrantCoverColor = vibrantColor
+                            _revision.value += 1
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun warmAnimeImages(context: Context, preloaded: PreloadedAnimeDetails) {
@@ -365,6 +402,30 @@ object ChimanewDetailsPreloadCache {
             val backdropKey = (backdropModel as? String)
                 ?: "anime_cover_${preloaded.anime.id}_${preloaded.anime.coverLastModified}"
             prefetchArtworkBackdrop(context, backdropModel, backdropKey)
+        }
+        val animeCover = preloaded.anime.asAnimeCover()
+        if (Injekt.get<UiPreferences>().themeCoverBased().get() && animeCover.vibrantCoverColor == null) {
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val result = loader.execute(
+                        ImageRequest.Builder(context)
+                            .data(preloaded.anime)
+                            .size(160, 240)
+                            .precision(Precision.INEXACT)
+                            .allowHardware(false)
+                            .crossfade(false)
+                            .build(),
+                    )
+                    val bitmap = (result as? SuccessResult)?.image?.asDrawable(context.resources)?.getBitmapOrNull()
+                    if (bitmap != null) {
+                        val palette = Palette.from(bitmap).generate()
+                        palette.getBestColor()?.let { vibrantColor ->
+                            animeCover.vibrantCoverColor = vibrantColor
+                            _revision.value += 1
+                        }
+                    }
+                }
+            }
         }
     }
 }

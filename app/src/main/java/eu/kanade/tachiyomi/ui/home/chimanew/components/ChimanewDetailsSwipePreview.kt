@@ -63,6 +63,7 @@ import eu.kanade.presentation.manga.components.MangaAndSourceTitlesNuvioHero
 import eu.kanade.presentation.manga.components.MangaContentInfo
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.OutlinedButtonWithArrow
+import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA
@@ -131,9 +132,9 @@ internal fun SiblingDetailPreviewCard(
     communityRatingFormat: Int,
 ) {
     val context = LocalContext.current
-    val backgroundColor = MaterialTheme.colorScheme.background
     val isTransparentCanvas = backgroundMode == 0 || backgroundMode == 1
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
+    val themeCoverBased by uiPreferences.themeCoverBased().collectAsState()
     val mergeInOverflow by uiPreferences.mergeInOverflow().collectAsState()
     val recommendsInOverflow by uiPreferences.recommendsInOverflow().collectAsState()
     val appBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
@@ -156,7 +157,11 @@ internal fun SiblingDetailPreviewCard(
         )
     }
 
-    CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
+    TachiyomiTheme(
+        seedColor = art.seedColor.takeIf { themeCoverBased },
+    ) {
+        val backgroundColor = MaterialTheme.colorScheme.background
+        CompositionLocalProvider(LocalDetailsBackdropState provides backdropState) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (backgroundMode) {
                 0 -> ArtworkBackdrop(image = blurredImage)
@@ -499,6 +504,7 @@ internal fun SiblingDetailPreviewCard(
                         .padding(16.dp),
                 )
             }
+        }
         }
     }
 }

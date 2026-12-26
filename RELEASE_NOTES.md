@@ -1,19 +1,16 @@
-# Chimanew v2.6.97
+# Chimanew v2.6.98
 
 ## What's New (User-Friendly)
 
-### Zero-Snap Details Swiping (Mid-Swipe Matches Settled Page 1:1)
-- **Accurate chapter/episode counts & order mid-swipe:** Swiping into a neighboring entry now applies the exact same chapter/episode filtering, multi-scanlator deduplication, and sorting as the settled page — fixing entries jumping from raw counts like 139 down to 14 or flipping chapter order after you let go.
-- **Matching 5-button action bar mid-swipe:** Shows your real update interval status (such as Soon, N/A, or days remaining) and the Merge button right while dragging, so icons no longer shift sideways when the swipe lands.
-- **Clean formatted descriptions & tags mid-swipe:** Replaced raw markdown stars (`**Year:**`) and plain preview chips with the exact same formatted description, expand chevron, and scrollable tag/type chips used by the settled Details page.
-- **Exact header alignment & metadata mid-swipe:** Reuses the real Details header components so the cover, title, artist line, language flag next to the source name, estimated reading time, and solo-cover details (multiple authors and genre summary) sit in the exact same position before and after releasing.
-- **Top bar icons & Start/Resume button already present:** Back, Download, Filter, Menu, and the bottom-right Start/Resume button now slide in smoothly with the page instead of popping in after landing.
+### Dynamic Cover-Based Theme Colors Ready Mid-Swipe (Zero Color Snap)
+- **Icons, text, buttons, and Start/Resume button match the next entry's cover color while dragging:** Previously, swiping from an entry with one cover theme (for example, white) to an entry with another (for example, red) kept the old entry's accent colors until you let go, causing icons, chips, and buttons to suddenly snap colors on landing.
+- Adjacent entries now pre-compute their cover theme colors in the background and render the swipe preview in each entry's own dynamic cover theme, so every icon, symbol, button, and accent color transitions seamlessly mid-swipe.
+- Includes all `v2.6.97` zero-snap swipe layout parity improvements (filtered/sorted chapter counts and order, 5-button action bar, clean formatted descriptions, exact header alignment, top bar icons, and Start/Resume button) with all automated unit tests passing across all four Release and Debug APKs.
 
 ---
 
 ## Technical Details
 
-- Extracted sibling swipe preview rendering and resolution into `ChimanewDetailsSwipePreview.kt` (shrinking `ChimanewDetailsSwipeNavigation.kt` from 1,214 to 524 lines in compliance with the per-file line-limit standard).
-- Reused the real Details composables directly inside `SiblingDetailPreviewCard`: `MangaContentInfo`, `MangaAndSourceTitlesNuvioHero`, `MangaActionRow`, `ExpandableMangaDescription`, `OutlinedButtonWithArrow`, `ChapterHeader`, `MangaCover.Book`, `SmallExtendedFloatingActionButton`, and `LocalDetailsBackdropState` with `DetailsBackdropState`.
-- Added `distinctPreviewChapterCount`, `distinctPreviewEpisodeCount`, `filterAndSortPreviewChapters`, and `filterAndSortPreviewEpisodes` matching `MangaReadingTimeEstimate.kt`, `ChapterFilter.kt`, `getChapterSort`, and `getEpisodeSort`, plus `Source.getNameForMangaInfo` / `AnimeSource.getNameForAnimeInfo`, `isIncognitoModeEnabled`, and `toEstimatedReadingTime`.
-- Added `ChimanewDetailsSwipePreviewTest.kt` verifying multi-scanlator deduplication and unread-filter/number-sort parity.
+- `ChimanewDetailsPreloadCache.kt`: Added background cover-palette pre-extraction (`160x240`, `Precision.INEXACT`, `allowHardware(false)`, `Palette.from(bitmap).generate()`) inside `warmMangaImages` and `warmAnimeImages` when `UiPreferences.themeCoverBased()` is enabled and `vibrantCoverColor == null`, populating `mangaCover.vibrantCoverColor` / `animeCover.vibrantCoverColor` and notifying `_revision` so both the swipe preview and Frame-0 settled Details state immediately share the exact dynamic seed color.
+- `ChimanewDetailsSwipePreviewData.kt`: Exposed `seedColor: Color?` on `ResolvedSiblingArt` and added a safe `downloadedFilter` parameter default in `filterAndSortPreviewChapters` so pure JVM unit tests run without requiring Injekt initialization.
+- `ChimanewDetailsSwipePreview.kt`: Wrapped `SiblingDetailPreviewCard` inside `TachiyomiTheme(seedColor = art.seedColor.takeIf { themeCoverBased })` and resolved `MaterialTheme.colorScheme.background` inside that theme scope so all Material 3 tokens match the incoming entry's cover palette mid-swipe.

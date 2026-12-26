@@ -2,6 +2,7 @@
 package eu.kanade.tachiyomi.ui.home.chimanew.components
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
 import eu.kanade.domain.manga.model.downloadedFilter
 import eu.kanade.presentation.manga.components.toEstimatedReadingTime
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -17,10 +18,12 @@ import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.entries.anime.model.Anime
+import tachiyomi.domain.entries.anime.model.asAnimeCover
 import tachiyomi.domain.episode.model.Episode
 import tachiyomi.domain.episode.service.getEpisodeSort
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.applyFilter
+import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
@@ -53,6 +56,7 @@ internal data class ResolvedSiblingArt(
     val hasUnread: Boolean,
     val isStarted: Boolean,
     val communityRatings: List<CommunityRating>,
+    val seedColor: Color?,
 )
 
 internal fun distinctPreviewChapterCount(chapters: List<Chapter>): Int {
@@ -83,7 +87,7 @@ internal fun filterAndSortPreviewChapters(
     // Default resolves the global downloaded-only preference via Injekt (bound in the app);
     // JVM unit tests pass an explicit value since no BasePreferences binding exists there.
     // Must stay before isChapterDownloaded so callers can use a trailing lambda for it.
-    downloadedFilter: TriState = manga.downloadedFilter,
+    downloadedFilter: TriState = runCatching { manga.downloadedFilter }.getOrDefault(TriState.DISABLED),
     isChapterDownloaded: (Chapter) -> Boolean,
 ): List<Chapter> {
     val isLocalManga = manga.isLocal()
@@ -271,6 +275,12 @@ internal fun resolveSiblingArt(
         ?: preloadedAnime?.communityRatings?.takeIf { it.isNotEmpty() }
         ?: cached?.ratings.orEmpty()
 
+    val seedColor = when {
+        preloadedManga != null -> preloadedManga.manga.asMangaCover().vibrantCoverColor?.let { Color(it) }
+        preloadedAnime != null -> preloadedAnime.anime.asAnimeCover().vibrantCoverColor?.let { Color(it) }
+        else -> null
+    }
+
     return ResolvedSiblingArt(
         bannerModel = effectiveBannerModel,
         coverModel = effectiveCoverModel,
@@ -297,5 +307,6 @@ internal fun resolveSiblingArt(
         hasUnread = hasUnread,
         isStarted = isStarted,
         communityRatings = rawRatings.filter { it.score10 > 0f && it.score100 > 0 },
+        seedColor = seedColor,
     )
 }
