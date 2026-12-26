@@ -1,18 +1,19 @@
-# Chimanew v2.6.96
+# Chimanew v2.6.97
 
 ## What's New (User-Friendly)
 
-### 5 GB Image Cache Limit & Immediate Artwork Cleanup
-- **Image disk cache limit raised up to 5 GB:** Open Settings -> Advanced -> Image disk cache size to choose anywhere from 100 MB up to 5 GB (including 1.5 GB, 2 GB, 3 GB, 4 GB, and 5 GB; default stays 350 MB and takes effect after restarting the app).
-- **Immediate cleanup when swapping or resetting artwork:** Whenever you replace a custom online cover or banner or tap Reset Default across Manga, Anime, or Novels, the replaced image is now removed from both the disk and memory image caches immediately in the background — while keeping the entry's original default cover intact so Reset Default remains instant.
-- **No more leftover custom gallery banners on disk:** Replacing a gallery-picked banner with an online banner or tapping Reset Banner now immediately deletes the old saved local banner file instead of leaving it behind in app storage. Gallery covers and gallery banners remain stored in separate folders so changing one never affects the other.
-- **Smoother gallery banner picking:** Saving a custom banner from your phone gallery now runs in the background so the screen never stalls while copying large images.
+### Zero-Snap Details Swiping (Mid-Swipe Matches Settled Page 1:1)
+- **Accurate chapter/episode counts & order mid-swipe:** Swiping into a neighboring entry now applies the exact same chapter/episode filtering, multi-scanlator deduplication, and sorting as the settled page — fixing entries jumping from raw counts like 139 down to 14 or flipping chapter order after you let go.
+- **Matching 5-button action bar mid-swipe:** Shows your real update interval status (such as Soon, N/A, or days remaining) and the Merge button right while dragging, so icons no longer shift sideways when the swipe lands.
+- **Clean formatted descriptions & tags mid-swipe:** Replaced raw markdown stars (`**Year:**`) and plain preview chips with the exact same formatted description, expand chevron, and scrollable tag/type chips used by the settled Details page.
+- **Exact header alignment & metadata mid-swipe:** Reuses the real Details header components so the cover, title, artist line, language flag next to the source name, estimated reading time, and solo-cover details (multiple authors and genre summary) sit in the exact same position before and after releasing.
+- **Top bar icons & Start/Resume button already present:** Back, Download, Filter, Menu, and the bottom-right Start/Resume button now slide in smoothly with the page instead of popping in after landing.
 
 ---
 
 ## Technical Details
 
-- `SettingsAdvancedScreen.kt` & `App.kt`: Expanded `imageDiskCacheMb` options up to `5000` (`5 GB`) and clamped Coil `DiskCache.Builder.maxSizeBytes` to `100..5000` MiB.
-- `ChimanewArtworkCleanup.kt` + `ChimanewArtworkCleanupTest.kt`: Added background cleanup utility (`evictReplacedArtwork` and `deleteOwnedCustomBannerIfUnreferenced`) that safely validates canonical paths inside `filesDir/custom_banners/`, deletes orphaned local gallery banners, removes replaced URLs from Coil `diskCache` and matching `memoryCache` keys, clears stale `ChimanewDetailsPreloadCache` entries, and preserves default entry covers and shared hero/details URLs. Verified with JVM unit tests.
-- `ArtworkPickerBottomSheet.kt`, `AnimeArtworkPickerBottomSheet.kt`, `NovelArtworkPickerBottomSheet.kt`: Wired immediate cleanup on cover swap, cover reset, banner swap, hero banner swap, and banner reset.
-- `MangaScreen.kt` & `AnimeScreen.kt`: Offloaded custom gallery banner `input.copyTo(output)` onto `Dispatchers.IO` and evicted replaced previous banner URLs.
+- Extracted sibling swipe preview rendering and resolution into `ChimanewDetailsSwipePreview.kt` (shrinking `ChimanewDetailsSwipeNavigation.kt` from 1,214 to 524 lines in compliance with the per-file line-limit standard).
+- Reused the real Details composables directly inside `SiblingDetailPreviewCard`: `MangaContentInfo`, `MangaAndSourceTitlesNuvioHero`, `MangaActionRow`, `ExpandableMangaDescription`, `OutlinedButtonWithArrow`, `ChapterHeader`, `MangaCover.Book`, `SmallExtendedFloatingActionButton`, and `LocalDetailsBackdropState` with `DetailsBackdropState`.
+- Added `distinctPreviewChapterCount`, `distinctPreviewEpisodeCount`, `filterAndSortPreviewChapters`, and `filterAndSortPreviewEpisodes` matching `MangaReadingTimeEstimate.kt`, `ChapterFilter.kt`, `getChapterSort`, and `getEpisodeSort`, plus `Source.getNameForMangaInfo` / `AnimeSource.getNameForAnimeInfo`, `isIncognitoModeEnabled`, and `toEstimatedReadingTime`.
+- Added `ChimanewDetailsSwipePreviewTest.kt` verifying multi-scanlator deduplication and unread-filter/number-sort parity.
