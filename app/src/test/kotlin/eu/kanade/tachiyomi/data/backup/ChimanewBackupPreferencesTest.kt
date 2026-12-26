@@ -42,8 +42,8 @@ class ChimanewBackupPreferencesTest {
         val originalConfig = CategoryArtworkRulesConfig(
             priorityCategoryIds = listOf(10L, 20L),
             rules = mapOf(
-                "10" to CategoryArtworkRule(coverSource = "NAVER", bannerSource = "NAVER"),
-                "20" to CategoryArtworkRule(coverSource = "MANGADEX", bannerSource = "ANILIST"),
+                "10" to CategoryArtworkRule(categoryId = 10L, coverSources = listOf("NAVER"), bannerSources = listOf("NAVER")),
+                "20" to CategoryArtworkRule(categoryId = 20L, coverSources = listOf("MANGADEX"), bannerSources = listOf("ANILIST")),
             ),
         )
         val backupCategoriesById = mapOf(
@@ -63,8 +63,10 @@ class ChimanewBackupPreferencesTest {
         val remapped = json.decodeFromString<CategoryArtworkRulesConfig>(remappedJson)
 
         assertEquals(listOf(101L, 202L), remapped.priorityCategoryIds)
-        assertEquals("NAVER", remapped.rules["101"]?.coverSource)
-        assertEquals("MANGADEX", remapped.rules["202"]?.coverSource)
+        assertEquals(101L, remapped.rules["101"]?.categoryId)
+        assertEquals(listOf("NAVER"), remapped.rules["101"]?.coverSources)
+        assertEquals(202L, remapped.rules["202"]?.categoryId)
+        assertEquals(listOf("MANGADEX"), remapped.rules["202"]?.coverSources)
         assertEquals(2, remapped.rules.size)
     }
 }

@@ -256,7 +256,7 @@ class PreferenceRestorer(
                 }
                 val remappedRules = parsed.rules.mapNotNull { (oldIdStr, rule) ->
                     val newId = idRemap[oldIdStr] ?: return@mapNotNull null
-                    newId.toString() to rule
+                    newId.toString() to rule.copy(categoryId = newId)
                 }.toMap()
 
                 rulesJson.encodeToString(
