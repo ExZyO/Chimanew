@@ -664,7 +664,7 @@ class AnilistCoverRepository(
                         )
 
                         val response = aniListClient.newCall(request).awaitSuccess()
-                        val bodyString = response.body?.string() ?: return@forEach
+                        val bodyString = response.body?.string() ?: continue
                         val root = json.parseToJsonElement(bodyString) as? JsonObject
                         val mediaList = ((root?.get("data") as? JsonObject)?.get("Page") as? JsonObject)?.get("media") as? JsonArray
 

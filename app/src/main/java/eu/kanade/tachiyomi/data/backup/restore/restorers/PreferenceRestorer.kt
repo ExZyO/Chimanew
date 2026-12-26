@@ -141,7 +141,7 @@ class PreferenceRestorer(
                                 backupCategoriesById,
                                 categoriesByName,
                                 backupAnimeCategoriesById,
-                                animeCategoriesByName,
+                                animeCategoriesByName.mapValues { it.value.id },
                             )
                             if (!restored) {
                                 // KMK -->
@@ -175,7 +175,7 @@ class PreferenceRestorer(
         backupCategoriesById: Map<String, BackupCategory>,
         categoriesByName: Map<String, Category>,
         backupAnimeCategoriesById: Map<String, BackupCategory>,
-        animeCategoriesByName: Map<String, Category>,
+        animeCategoryIdsByName: Map<String, Long>,
     ): Boolean {
         if (key == HERO_CATEGORIES_PREF_KEY) {
             if (backupCategoriesById.isEmpty()) return false
@@ -191,7 +191,7 @@ class PreferenceRestorer(
             if (backupAnimeCategoriesById.isEmpty()) return false
             val ids = value.mapNotNull {
                 backupAnimeCategoriesById[it]?.name?.let { name ->
-                    animeCategoriesByName[name]?.id?.toString()
+                    animeCategoryIdsByName[name]?.toString()
                 }
             }.toSet()
             preferenceStore.getStringSet(key).set(ids)
