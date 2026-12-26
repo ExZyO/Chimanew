@@ -80,10 +80,11 @@ internal fun distinctPreviewEpisodeCount(episodes: List<Episode>): Int {
 internal fun filterAndSortPreviewChapters(
     chapters: List<Chapter>,
     manga: Manga,
-    isChapterDownloaded: (Chapter) -> Boolean,
     // Default resolves the global downloaded-only preference via Injekt (bound in the app);
     // JVM unit tests pass an explicit value since no BasePreferences binding exists there.
+    // Must stay before isChapterDownloaded so callers can use a trailing lambda for it.
     downloadedFilter: TriState = manga.downloadedFilter,
+    isChapterDownloaded: (Chapter) -> Boolean,
 ): List<Chapter> {
     val isLocalManga = manga.isLocal()
     val unreadFilter = manga.unreadFilter
