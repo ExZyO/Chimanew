@@ -62,6 +62,13 @@ class ChimanewArtworkCleanupTest {
         assertNotNull(resolvedOwned)
         assertEquals(ownedFile.canonicalFile, resolvedOwned)
 
+        val resolvedTripleSlash = ChimanewArtworkCleanup.resolveOwnedCustomBannerFile(
+            customBannersDir = customBannersDir,
+            url = "file://${ownedFile.absolutePath}",
+        )
+        assertNotNull(resolvedTripleSlash)
+        assertEquals(ownedFile.canonicalFile, resolvedTripleSlash)
+
         val resolvedOutside = ChimanewArtworkCleanup.resolveOwnedCustomBannerFile(
             customBannersDir = customBannersDir,
             url = outsideFile.toURI().toString(),

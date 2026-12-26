@@ -39,9 +39,9 @@ object ChimanewArtworkCleanup {
     internal fun resolveOwnedCustomBannerFile(customBannersDir: File, url: String): File? {
         val trimmed = url.trim()
         val rawPath = when {
-            trimmed.startsWith("file://", ignoreCase = true) -> {
+            trimmed.startsWith("file:", ignoreCase = true) -> {
                 runCatching { java.net.URI(trimmed).path }.getOrNull()
-                    ?: trimmed.removePrefix("file://")
+                    ?: trimmed.removePrefix("file://").removePrefix("file:")
             }
             trimmed.startsWith("/") -> trimmed
             else -> return null
