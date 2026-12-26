@@ -332,9 +332,15 @@ fun NovelArtworkPickerBottomSheet(
                                 scope.launch {
                                     isApplying = true
                                     try {
+                                        val previousCover = novel.thumbnailUrl
                                         withContext(Dispatchers.IO) {
                                             updateNovel.await(NovelUpdate(id = novel.id, thumbnailUrl = coverUrl))
                                         }
+                                        eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                            context = context,
+                                            oldUrl = previousCover,
+                                            newUrl = coverUrl,
+                                        )
                                         context.imageLoader.memoryCache?.clear()
                                         ChimanewHomeScreenModel.triggerRefresh()
                                         context.toast("Cover applied")
@@ -348,9 +354,14 @@ fun NovelArtworkPickerBottomSheet(
                             },
                             onResetCover = {
                                 scope.launch {
+                                    val previousCover = novel.thumbnailUrl
                                     withContext(Dispatchers.IO) {
                                         updateNovel.await(NovelUpdate(id = novel.id, thumbnailUrl = null))
                                     }
+                                    eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                        context = context,
+                                        oldUrl = previousCover,
+                                    )
                                     context.imageLoader.memoryCache?.clear()
                                     ChimanewHomeScreenModel.triggerRefresh()
                                     context.toast("Cover reset to default")
@@ -367,22 +378,52 @@ fun NovelArtworkPickerBottomSheet(
                             currentCustomBanner = currentCustomBanner,
                             currentCustomHeroBanner = currentCustomHeroBanner,
                             onSelectBanner = { bannerUrl ->
+                                val previousBanner = currentCustomBanner
                                 customBannerPref.set(bannerUrl)
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousBanner,
+                                    newUrl = bannerUrl,
+                                    preserveUrls = setOfNotNull(currentCustomHeroBanner, novel.thumbnailUrl),
+                                )
                                 context.imageLoader.memoryCache?.clear()
                                 ChimanewHomeScreenModel.notifyBannerUpdated(novel.id, bannerUrl, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_NOVEL)
                                 context.toast("Banner applied")
                                 onCoverUpdated()
                             },
                             onSelectHeroBanner = { bannerUrl ->
+                                val previousHeroBanner = currentCustomHeroBanner
                                 customHeroBannerPref.set(bannerUrl)
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousHeroBanner,
+                                    newUrl = bannerUrl,
+                                    preserveUrls = setOfNotNull(currentCustomBanner, novel.thumbnailUrl),
+                                )
                                 context.imageLoader.memoryCache?.clear()
                                 ChimanewHomeScreenModel.notifyBannerUpdated(novel.id, bannerUrl, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_NOVEL)
                                 context.toast("Hero banner applied")
                                 onCoverUpdated()
                             },
                             onResetBanner = {
+                                val previousBanner = currentCustomBanner
+                                val previousHeroBanner = currentCustomHeroBanner
                                 customBannerPref.delete()
                                 customHeroBannerPref.delete()
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousBanner,
+                                    preserveUrls = setOfNotNull(novel.thumbnailUrl),
+                                )
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousHeroBanner,
+                                    preserveUrls = setOfNotNull(novel.thumbnailUrl),
+                                )
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.deleteOwnedCustomBannerIfUnreferenced(
+                                    context = context,
+                                    fileName = "novel_${novel.id}.jpg",
+                                )
                                 context.imageLoader.memoryCache?.clear()
                                 ChimanewHomeScreenModel.notifyBannerUpdated(novel.id, null, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_NOVEL)
                                 context.toast("Banner reset")

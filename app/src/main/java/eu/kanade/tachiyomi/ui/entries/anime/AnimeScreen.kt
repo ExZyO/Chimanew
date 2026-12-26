@@ -447,24 +447,38 @@ class AnimeScreen(
                     }
                 }
                 val preferences = remember { Injekt.get<ChimanewPreferences>() }
+                val bannerCopyScope = rememberCoroutineScope()
                 val getBannerContent = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
                     if (uri == null) return@rememberLauncherForActivityResult
-                    try {
-                        val bannerDir = context.filesDir.resolve("custom_banners").apply { mkdirs() }
-                        val destFile = bannerDir.resolve("anime_${successState.anime.id}.jpg")
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            destFile.outputStream().use { output ->
-                                input.copyTo(output)
+                    val animeId = successState.anime.id
+                    val previousBanner = preferences.animeCustomBannerUrl(animeId).get()
+                    val heroBanner = preferences.animeCustomHeroBannerUrl(animeId).get()
+                    bannerCopyScope.launch {
+                        try {
+                            val fileUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val bannerDir = context.filesDir.resolve("custom_banners").apply { mkdirs() }
+                                val destFile = bannerDir.resolve("anime_$animeId.jpg")
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    destFile.outputStream().use { output ->
+                                        input.copyTo(output)
+                                    }
+                                }
+                                destFile.toURI().toString()
                             }
+                            preferences.animeCustomBannerUrl(animeId).set(fileUri)
+                            eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                context = context,
+                                oldUrl = previousBanner,
+                                newUrl = fileUri,
+                                preserveUrls = setOfNotNull(heroBanner, successState.anime.ogThumbnailUrl),
+                            )
+                            context.imageLoader.memoryCache?.clear()
+                            ChimanewHomeScreenModel.notifyBannerUpdated(animeId, fileUri, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME)
+                            context.toast("Custom banner updated")
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to set custom anime banner" }
+                            context.toast("Failed to set custom banner")
                         }
-                        val fileUri = destFile.toURI().toString()
-                        preferences.animeCustomBannerUrl(successState.anime.id).set(fileUri)
-                        context.imageLoader.memoryCache?.clear()
-                        ChimanewHomeScreenModel.notifyBannerUpdated(successState.anime.id, fileUri, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME)
-                        context.toast("Custom banner updated")
-                    } catch (e: Exception) {
-                        logcat(LogPriority.ERROR, e) { "Failed to set custom anime banner" }
-                        context.toast("Failed to set custom banner")
                     }
                 }
                 AnimeArtworkPickerBottomSheet(

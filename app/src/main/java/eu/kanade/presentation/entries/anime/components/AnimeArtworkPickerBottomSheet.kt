@@ -417,7 +417,14 @@ fun AnimeArtworkPickerBottomSheet(
                             currentCustomBanner = currentCustomBanner,
                             currentCustomHeroBanner = currentCustomHeroBanner,
                             onSelectBanner = { bannerUrl ->
+                                val previousBanner = currentCustomBanner
                                 customBannerPref.set(bannerUrl)
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousBanner,
+                                    newUrl = bannerUrl,
+                                    preserveUrls = setOfNotNull(currentCustomHeroBanner, anime.ogThumbnailUrl),
+                                )
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
                                         val updateAnime = Injekt.get<UpdateAnime>()
@@ -430,15 +437,38 @@ fun AnimeArtworkPickerBottomSheet(
                                 onCoverUpdated()
                             },
                             onSelectHeroBanner = { bannerUrl ->
+                                val previousHeroBanner = currentCustomHeroBanner
                                 customHeroBannerPref.set(bannerUrl)
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousHeroBanner,
+                                    newUrl = bannerUrl,
+                                    preserveUrls = setOfNotNull(currentCustomBanner, anime.ogThumbnailUrl),
+                                )
                                 context.imageLoader.memoryCache?.clear()
                                 ChimanewHomeScreenModel.notifyBannerUpdated(anime.id, bannerUrl, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME)
                                 context.toast("Hero banner applied")
                                 onCoverUpdated()
                             },
                             onResetBanner = {
+                                val previousBanner = currentCustomBanner
+                                val previousHeroBanner = currentCustomHeroBanner
                                 customBannerPref.delete()
                                 customHeroBannerPref.delete()
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousBanner,
+                                    preserveUrls = setOfNotNull(anime.ogThumbnailUrl),
+                                )
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                    context = context,
+                                    oldUrl = previousHeroBanner,
+                                    preserveUrls = setOfNotNull(anime.ogThumbnailUrl),
+                                )
+                                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.deleteOwnedCustomBannerIfUnreferenced(
+                                    context = context,
+                                    fileName = "anime_${anime.id}.jpg",
+                                )
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
                                         val updateAnime = Injekt.get<UpdateAnime>()

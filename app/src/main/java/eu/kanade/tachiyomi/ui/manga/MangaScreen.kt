@@ -702,24 +702,38 @@ class MangaScreen(
                     context.imageLoader.memoryCache?.clear()
                     ChimanewHomeScreenModel.triggerRefresh()
                 }
+                val bannerCopyScope = rememberCoroutineScope()
                 val getBannerContent = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
                     if (uri == null) return@rememberLauncherForActivityResult
-                    try {
-                        val bannerDir = context.filesDir.resolve("custom_banners").apply { mkdirs() }
-                        val destFile = bannerDir.resolve("manga_${successState.manga.id}.jpg")
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            destFile.outputStream().use { output ->
-                                input.copyTo(output)
+                    val mangaId = successState.manga.id
+                    val previousBanner = chimanewPrefs.mangaCustomBannerUrl(mangaId).get()
+                    val heroBanner = chimanewPrefs.mangaCustomHeroBannerUrl(mangaId).get()
+                    bannerCopyScope.launch {
+                        try {
+                            val fileUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val bannerDir = context.filesDir.resolve("custom_banners").apply { mkdirs() }
+                                val destFile = bannerDir.resolve("manga_$mangaId.jpg")
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    destFile.outputStream().use { output ->
+                                        input.copyTo(output)
+                                    }
+                                }
+                                destFile.toURI().toString()
                             }
+                            chimanewPrefs.mangaCustomBannerUrl(mangaId).set(fileUri)
+                            eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                context = context,
+                                oldUrl = previousBanner,
+                                newUrl = fileUri,
+                                preserveUrls = setOfNotNull(heroBanner, successState.manga.ogThumbnailUrl),
+                            )
+                            context.imageLoader.memoryCache?.clear()
+                            ChimanewHomeScreenModel.notifyBannerUpdated(mangaId, fileUri, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA)
+                            context.toast("Custom banner updated")
+                        } catch (e: Exception) {
+                            logcat(LogPriority.ERROR, e) { "Failed to set custom banner" }
+                            context.toast("Failed to set custom banner")
                         }
-                        val fileUri = destFile.toURI().toString()
-                        chimanewPrefs.mangaCustomBannerUrl(successState.manga.id).set(fileUri)
-                        context.imageLoader.memoryCache?.clear()
-                        ChimanewHomeScreenModel.notifyBannerUpdated(successState.manga.id, fileUri, eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA)
-                        context.toast("Custom banner updated")
-                    } catch (e: Exception) {
-                        logcat(LogPriority.ERROR, e) { "Failed to set custom banner" }
-                        context.toast("Failed to set custom banner")
                     }
                 }
                 ArtworkPickerBottomSheet(
