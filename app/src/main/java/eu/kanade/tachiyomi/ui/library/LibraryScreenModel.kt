@@ -261,25 +261,9 @@ class LibraryScreenModel(
                                 if (malIds.isNotEmpty()) {
                                     anilistCoverRepository.fetchBatchByMalIds(malIds)
                                 }
-
-                                // Populate waterfall cache in background
-                                libraryData.favorites.forEach { libItem ->
-                                    val m = libItem.libraryManga.manga
-                                    val mTitle = m.ogTitle ?: m.title
-                                    if (waterfallRepo.getCached(mTitle) == null) {
-                                        val mTracks = libraryData.tracksMap[m.id]
-                                        val alId = mTracks?.firstOrNull { it.trackerId == TrackerManager.ANILIST }?.remoteId?.takeIf { it > 0 }
-                                        val malId = mTracks?.firstOrNull { it.trackerId == 1L }?.remoteId?.takeIf { it > 0 }
-                                        val kitsuId = mTracks?.firstOrNull { it.trackerId == TrackerManager.KITSU }?.remoteId?.takeIf { it > 0 }
-                                        waterfallRepo.resolveArtwork(
-                                            rawTitle = mTitle,
-                                            anilistRemoteId = alId,
-                                            malRemoteId = malId,
-                                            kitsuRemoteId = kitsuId,
-                                            mangaId = m.id,
-                                        )
-                                    }
-                                }
+                                // Full 11-provider artwork waterfall runs on-demand when opening Details
+                                // or Artwork Picker (never crawls unopened library entries in the background,
+                                // which previously exhausted AniList's 30 req/min quota and caused 429s/timeouts).
                             } catch (_: Exception) {}
                         }
                     }

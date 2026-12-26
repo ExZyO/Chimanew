@@ -445,7 +445,8 @@ fun AnimeInfoBox(
         // Anime & source info
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             if (!isTabletUi) {
-                if (detailsPageLayout == 0 || detailsPageLayout == 3) {
+                val isSoloCover = isBannerDisabled || chosenArtworkModel == null
+                if (isSoloCover || detailsPageLayout == 0 || detailsPageLayout == 3) {
                     AnimeAndSourceTitlesNuvioHero(
                         appBarPadding = appBarPadding,
                         anime = anime,
@@ -455,7 +456,7 @@ fun AnimeInfoBox(
                         doSearch = doSearch,
                         coverRatio = coverRatio,
                         onCoverLoaded = onCoverLoaded,
-                        isSoloCover = isBannerDisabled || chosenArtworkModel == null,
+                        isSoloCover = isSoloCover,
                     )
                 } else {
                     AnimeAndSourceTitlesSmall(

@@ -1,16 +1,22 @@
-# Chimanew v2.6.98
+# Chimanew v2.6.99
 
 ## What's New (User-Friendly)
 
-### Dynamic Cover-Based Theme Colors Ready Mid-Swipe (Zero Color Snap)
-- **Icons, text, buttons, and Start/Resume button match the next entry's cover color while dragging:** Previously, swiping from an entry with one cover theme (for example, white) to an entry with another (for example, red) kept the old entry's accent colors until you let go, causing icons, chips, and buttons to suddenly snap colors on landing.
-- Adjacent entries now pre-compute their cover theme colors in the background and render the swipe preview in each entry's own dynamic cover theme, so every icon, symbol, button, and accent color transitions seamlessly mid-swipe.
-- Includes all `v2.6.97` zero-snap swipe layout parity improvements (filtered/sorted chapter counts and order, 5-button action bar, clean formatted descriptions, exact header alignment, top bar icons, and Start/Resume button) with all automated unit tests passing across all four Release and Debug APKs.
+### Bannerless Entries Keep Their Big Cover After Swiping (No Shrink)
+- **Fixed solo-cover shrink on entries without a banner:** Previously, swiping onto an entry that has no wide banner showed the big centered cover while dragging, then shrunk it down into a smaller side-by-side cover the moment you let go (for example on entries like *Erica: Chinguga Naege Jipchakal Ttae*).
+- Manga and Anime entries without a wide banner now consistently keep their large centered cover presentation both mid-swipe and once settled, across every Details layout style.
+
+### Stopped Silent Background Art Crawling & AniList Rate-Limit Timeouts
+- **No more silent background artwork lookups for unopened library titles:** Previously, opening or refreshing your Library quietly crawled all 11 external artwork websites in the background for every uncached entry you hadn't even opened yet. That burned through AniList's strict per-minute request limit, causing bursts of HTTP 429 errors, duplicate requests, and slow/timed-out AniList tracker refreshes on Details pages.
+- Full multi-source artwork fetching now runs only on demand when you actually open an entry's Details page or open Choose Cover / Choose Banner (plus only uncached top Hero items on Home).
+- **Shared non-blocking AniList cooldown shield:** All AniList artwork providers now share one global rate-limit timer and fail fast immediately during cooldown instead of stalling network connections for up to 65 seconds, keeping your real AniList tracker sync fast and reliable.
 
 ---
 
 ## Technical Details
 
-- `ChimanewDetailsPreloadCache.kt`: Added background cover-palette pre-extraction (`160x240`, `Precision.INEXACT`, `allowHardware(false)`, `Palette.from(bitmap).generate()`) inside `warmMangaImages` and `warmAnimeImages` when `UiPreferences.themeCoverBased()` is enabled and `vibrantCoverColor == null`, populating `mangaCover.vibrantCoverColor` / `animeCover.vibrantCoverColor` and notifying `_revision` so both the swipe preview and Frame-0 settled Details state immediately share the exact dynamic seed color.
-- `ChimanewDetailsSwipePreviewData.kt`: Exposed `seedColor: Color?` on `ResolvedSiblingArt` and added a safe `downloadedFilter` parameter default in `filterAndSortPreviewChapters` so pure JVM unit tests run without requiring Injekt initialization.
-- `ChimanewDetailsSwipePreview.kt`: Wrapped `SiblingDetailPreviewCard` inside `TachiyomiTheme(seedColor = art.seedColor.takeIf { themeCoverBased })` and resolved `MaterialTheme.colorScheme.background` inside that theme scope so all Material 3 tokens match the incoming entry's cover palette mid-swipe.
+- `MangaInfoHeader.kt` & `AnimeInfoHeader.kt`: Computed `val isSoloCover = isBannerDisabled || effectiveArtworkModel == null` (and `chosenArtworkModel == null` for Anime) in portrait mode and routed `isSoloCover || detailsPageLayout == 0 || detailsPageLayout == 3` to `MangaAndSourceTitlesNuvioHero` / `AnimeAndSourceTitlesNuvioHero` with `isSoloCover = isSoloCover`, keeping the 172.dp centered solo-cover layout consistent with `ChimanewDetailsSwipePreview` regardless of `detailsPageLayout`.
+- `LibraryScreenModel.kt`: Retained lightweight batched AniList ID/MAL lookups (`fetchBatch`, `fetchBatchByMalIds` — 50 IDs per request) and removed the unbounded `libraryData.favorites.forEach { waterfallRepo.resolveArtwork(...) }` loop that triggered 11-provider crawls for unopened library entries.
+- `ChimanewHomeScreenModel.kt`: Guarded top-5 hero waterfall resolution with `artworkWaterfallRepository.getCached(...) == null` so cached hero entries skip redundant calls.
+- `AnilistCoverRepository.kt` & `OmniArtworkExtraProviders.kt`: Added process-wide `globalRateLimitedUntil` companion shield (`isGlobalRateLimited`, `markGlobalRateLimited`), replaced blocking `Thread.sleep(65_000L)` inside `aniListClient`'s OkHttp interceptor with fast-fail `IOException("AniList rate-limit cooldown active")`, and wired `fetchAniListAdaptationBanners` into the shared cooldown state.
+- `AnilistRateLimitShieldTest.kt`: Added JUnit 5 unit tests verifying global cooldown activation, expiry, non-shrinking max deadline, and `[1s..65s]` clamping.

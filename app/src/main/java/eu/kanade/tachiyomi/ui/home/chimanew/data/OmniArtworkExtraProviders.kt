@@ -210,6 +210,7 @@ class OmniArtworkExtraProviders(
         val key = "${title.trim().lowercase()}|${nativeTitle?.trim()?.lowercase().orEmpty()}"
         if (title.isBlank()) return emptyList()
         adaptationBannerCache[key]?.let { return it }
+        if (AnilistCoverRepository.isGlobalRateLimited()) return emptyList()
 
         return withContext(Dispatchers.IO) {
             try {
@@ -228,16 +229,21 @@ class OmniArtworkExtraProviders(
                 val banners = mutableListOf<ArtworkBannerOption>()
                 val seen = mutableSetOf<String>()
                 for (sq in listOfNotNull(title.trim().takeIf { it.isNotBlank() }, nativeTitle?.trim()?.takeIf { it.isNotBlank() }).distinct()) {
+                    if (AnilistCoverRepository.isGlobalRateLimited()) break
                     val payload = buildJsonObject {
                         put("query", gql)
                         putJsonObject("variables") { put("search", sq) }
                     }.toString()
                     val request = POST(
                         url = "https://graphql.anilist.co",
-                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.92").build(),
+                        headers = Headers.Builder().add("User-Agent", "Chimanew/2.6.99").build(),
                         body = payload.toRequestBody(jsonMime),
                     )
                     fastClient.newCall(request).await().use { resp ->
+                        if (resp.code == 429) {
+                            AnilistCoverRepository.markGlobalRateLimited(60_000L)
+                            return@use
+                        }
                         if (!resp.isSuccessful) return@use
                         val body = resp.body.string()
                         if (body.isBlank()) return@use

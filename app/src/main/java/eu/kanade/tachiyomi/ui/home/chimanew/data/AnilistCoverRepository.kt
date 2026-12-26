@@ -91,9 +91,6 @@ class AnilistCoverRepository(
     }
     private var saveJob: Job? = null
 
-    @Volatile
-    private var rateLimitedUntil: Long = 0L
-
     private fun calculateResetDelayMs(resetHeader: Long?): Long? {
         if (resetHeader == null || resetHeader <= 0L) return null
         return if (resetHeader > 1_000_000_000L) {
@@ -108,12 +105,9 @@ class AnilistCoverRepository(
         rawClient.newBuilder()
             .rateLimit(permits = 30, period = 1.minutes)
             .addInterceptor { chain ->
-                val wait = rateLimitedUntil - System.currentTimeMillis()
-                if (wait > 0) {
-                    try {
-                        Thread.sleep(wait.coerceAtMost(65_000L))
-                    } catch (_: InterruptedException) {
-                    }
+                // Never block OkHttp threads with Thread.sleep(65s) — fail fast so callers never stall/timeout
+                if (isGlobalRateLimited()) {
+                    throw java.io.IOException("AniList rate-limit cooldown active")
                 }
 
                 val response = chain.proceed(chain.request())
@@ -123,11 +117,11 @@ class AnilistCoverRepository(
 
                 if (response.code == 429) {
                     val delayMs = calculateResetDelayMs(resetHeader) ?: 60_000L
-                    rateLimitedUntil = System.currentTimeMillis() + delayMs
+                    markGlobalRateLimited(delayMs)
                     logcat { "AniList HTTP 429 received. Gas gauge pausing background queries for ${delayMs / 1000}s." }
                 } else if (remaining != null && remaining < 15) {
                     val delayMs = calculateResetDelayMs(resetHeader) ?: 30_000L
-                    rateLimitedUntil = System.currentTimeMillis() + delayMs
+                    markGlobalRateLimited(delayMs)
                     logcat { "AniList rate limit gas gauge low ($remaining left). Proactively pausing queries for ${delayMs / 1000}s." }
                 }
 
@@ -368,11 +362,11 @@ class AnilistCoverRepository(
     }
 
     private fun isRateLimited(): Boolean {
-        return System.currentTimeMillis() < rateLimitedUntil
+        return isGlobalRateLimited()
     }
 
     private suspend fun awaitRateLimit() {
-        val wait = rateLimitedUntil - System.currentTimeMillis()
+        val wait = globalRateLimitedUntil - System.currentTimeMillis()
         if (wait > 0) {
             delay(wait.coerceAtMost(65_000L))
         }
@@ -381,9 +375,9 @@ class AnilistCoverRepository(
     private fun handleException(e: Exception, context: String) {
         val msg = e.message.orEmpty()
         if (msg.contains("429") || msg.contains("Too Many Requests", ignoreCase = true)) {
-            rateLimitedUntil = System.currentTimeMillis() + 60_000L
+            markGlobalRateLimited(60_000L)
             logcat(throwable = e) { "AniList rate limited (429) during $context. Pausing calls for 60s." }
-        } else {
+        } else if (!msg.contains("rate-limit cooldown active", ignoreCase = true)) {
             logcat(throwable = e) { "Failed to fetch AniList artwork during $context" }
         }
     }
@@ -858,6 +852,24 @@ class AnilistCoverRepository(
         private const val API_URL = "https://graphql.anilist.co"
 
         val EMPTY_ARTWORK = AnilistMediaArtwork()
+
+        @Volatile
+        private var globalRateLimitedUntil: Long = 0L
+
+        fun isGlobalRateLimited(nowMs: Long = System.currentTimeMillis()): Boolean {
+            return nowMs < globalRateLimitedUntil
+        }
+
+        fun markGlobalRateLimited(delayMs: Long, nowMs: Long = System.currentTimeMillis()) {
+            val target = nowMs + delayMs.coerceIn(1_000L, 65_000L)
+            if (target > globalRateLimitedUntil) {
+                globalRateLimitedUntil = target
+            }
+        }
+
+        internal fun clearGlobalRateLimitForTest() {
+            globalRateLimitedUntil = 0L
+        }
 
         fun cleanTitle(title: String): String {
             val cleaned = title

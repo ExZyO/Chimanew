@@ -1019,9 +1019,10 @@ fun MangaInfoBox(
         // Manga & source info
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             if (!isTabletUi) {
-                when (detailsPageLayout) {
-                    0, 3 -> {
-                        // Mode 0: Nuvio Hero / Mode 3: Centered Cover (No Wide Banner)
+                val isSoloCover = isBannerDisabled || effectiveArtworkModel == null
+                when {
+                    isSoloCover || detailsPageLayout == 0 || detailsPageLayout == 3 -> {
+                        // Mode 0: Nuvio Hero / Mode 3: Centered Cover / Any layout when no banner is present -> big solo cover
                         MangaAndSourceTitlesNuvioHero(
                             appBarPadding = appBarPadding,
                             manga = manga,
@@ -1038,10 +1039,10 @@ fun MangaInfoBox(
                             coverRatio = coverRatio,
                             communityRatings = effectiveRatings,
                             communityRatingFormat = communityRatingFormat,
-                            isSoloCover = isBannerDisabled || effectiveArtworkModel == null,
+                            isSoloCover = isSoloCover,
                         )
                     }
-                    1 -> {
+                    detailsPageLayout == 1 -> {
                         // Mode 1: Canvas Stack (Banner top, cover neatly below)
                         MangaAndSourceTitlesCanvasStack(
                             appBarPadding = appBarPadding,

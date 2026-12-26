@@ -678,14 +678,21 @@ class ChimanewHomeScreenModel(
                         "[NUVIO_HOME] State emitted for mediaType=${newState.activeMedia}: hero=${newState.heroItems.size}, shelves=${newState.shelves.size}"
                     }
 
-                    // Background pre-fetch waterfall for hero items to guarantee fast artwork rendering
+                    // Background pre-fetch waterfall ONLY for uncached top hero items
                     if (newState.heroItems.isNotEmpty()) {
                         newState.heroItems.take(5).forEach { item ->
-                            artworkWaterfallRepository.resolveArtwork(
-                                rawTitle = item.title,
+                            val cachedHero = artworkWaterfallRepository.getCached(
+                                title = item.title,
                                 mangaId = item.mangaId,
                                 mediaType = newState.activeMedia,
                             )
+                            if (cachedHero == null) {
+                                artworkWaterfallRepository.resolveArtwork(
+                                    rawTitle = item.title,
+                                    mangaId = item.mangaId,
+                                    mediaType = newState.activeMedia,
+                                )
+                            }
                         }
                     }
                 }
