@@ -255,13 +255,12 @@ internal fun resolveSiblingArt(
 
     val mangaForHero = preloadedManga?.manga ?: Manga.create().copy(
         id = entry.id,
-        title = resolvedTitle,
-        ogTitle = lookupTitle,
-        author = author,
-        artist = artist,
-        status = status,
-        genre = genres,
-        thumbnailUrl = preloadedAnime?.anime?.thumbnailUrl ?: entry.thumbnailUrl,
+        ogTitle = resolvedTitle.ifBlank { lookupTitle },
+        ogAuthor = author,
+        ogArtist = artist,
+        ogStatus = status,
+        ogGenre = genres,
+        ogThumbnailUrl = preloadedAnime?.anime?.thumbnailUrl ?: entry.thumbnailUrl,
     )
 
     val rawRatings = preloadedManga?.communityRatings?.takeIf { it.isNotEmpty() }

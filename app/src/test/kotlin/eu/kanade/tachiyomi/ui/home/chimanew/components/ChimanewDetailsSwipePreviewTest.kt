@@ -44,7 +44,7 @@ class ChimanewDetailsSwipePreviewTest {
         val unreadOnlyFlags = Manga.CHAPTER_SHOW_UNREAD or Manga.CHAPTER_SORTING_NUMBER
         val manga = Manga.create().copy(
             id = 10L,
-            title = "Test",
+            ogTitle = "Test",
             chapterFlags = unreadOnlyFlags,
         )
         assertEquals(TriState.ENABLED_IS, manga.unreadFilter)
