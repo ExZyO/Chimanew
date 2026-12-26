@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME
 import eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_MANGA
 import eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository
 import eu.kanade.tachiyomi.ui.home.chimanew.data.CommunityRating
+import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.entries.anime.model.Anime
@@ -80,11 +81,13 @@ internal fun filterAndSortPreviewChapters(
     chapters: List<Chapter>,
     manga: Manga,
     isChapterDownloaded: (Chapter) -> Boolean,
+    // Default resolves the global downloaded-only preference via Injekt (bound in the app);
+    // JVM unit tests pass an explicit value since no BasePreferences binding exists there.
+    downloadedFilter: TriState = manga.downloadedFilter,
 ): List<Chapter> {
     val isLocalManga = manga.isLocal()
     val unreadFilter = manga.unreadFilter
     val bookmarkedFilter = manga.bookmarkedFilter
-    val downloadedFilter = manga.downloadedFilter
     return chapters
         .filter { ch -> applyFilter(unreadFilter) { !ch.read } }
         .filter { ch -> applyFilter(bookmarkedFilter) { ch.bookmark } }

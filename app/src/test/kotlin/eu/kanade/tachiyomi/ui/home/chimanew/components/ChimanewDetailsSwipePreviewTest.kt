@@ -59,6 +59,9 @@ class ChimanewDetailsSwipePreviewTest {
             chapters = chapters,
             manga = manga,
             isChapterDownloaded = { false },
+            // Avoid manga.downloadedFilter: it reads BasePreferences via Injekt,
+            // which has no binding in JVM unit tests.
+            downloadedFilter = TriState.DISABLED,
         )
 
         assertEquals(listOf(3.0, 2.0), filtered.map { it.chapterNumber })
