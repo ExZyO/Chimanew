@@ -1,22 +1,29 @@
-# Chimanew v2.6.99
+# Chimanew v2.7.0
 
 ## What's New (User-Friendly)
 
-### Bannerless Entries Keep Their Big Cover After Swiping (No Shrink)
-- **Fixed solo-cover shrink on entries without a banner:** Previously, swiping onto an entry that has no wide banner showed the big centered cover while dragging, then shrunk it down into a smaller side-by-side cover the moment you let go (for example on entries like *Erica: Chinguga Naege Jipchakal Ttae*).
-- Manga and Anime entries without a wide banner now consistently keep their large centered cover presentation both mid-swipe and once settled, across every Details layout style.
+### Fixed Mismatched Banners Between Entries (e.g. Your Throne Showing One Piece Banner)
+- **Stopped old backups from mixing up banners on restore:** Previously, restoring a backup made on an older version could stamp one series' custom banner onto a completely different series because database entry numbers shift on fresh installs. Restore now ignores those legacy ID-bound entries and only restores custom banners matched directly to each exact series.
+- **Automatic self-healing for already-mismatched banners:** When Chimanew detects a saved custom banner that actually belongs to a different series (across AniList, Kitsu, Naver, Webtoons, Kuaikan, or Bangumi), it automatically clears the mismatched banner and framing so the entry recovers its real banner immediately — while keeping your manual custom URLs and gallery uploads untouched.
+- **One-tap Reset All Custom Banners:** Added a Reset All Custom Banners button in Settings -> Artwork so you can instantly clear any leftover mismatched custom banner overrides across your entire library in one tap.
 
-### Stopped Silent Background Art Crawling & AniList Rate-Limit Timeouts
-- **No more silent background artwork lookups for unopened library titles:** Previously, opening or refreshing your Library quietly crawled all 11 external artwork websites in the background for every uncached entry you hadn't even opened yet. That burned through AniList's strict per-minute request limit, causing bursts of HTTP 429 errors, duplicate requests, and slow/timed-out AniList tracker refreshes on Details pages.
-- Full multi-source artwork fetching now runs only on demand when you actually open an entry's Details page or open Choose Cover / Choose Banner (plus only uncached top Hero items on Home).
-- **Shared non-blocking AniList cooldown shield:** All AniList artwork providers now share one global rate-limit timer and fail fast immediately during cooldown instead of stalling network connections for up to 65 seconds, keeping your real AniList tracker sync fast and reliable.
+### Full Artwork Cache Backup, Restore & Sync Toggle
+- **Dedicated Artwork Cache option in Backup, Restore, and Cloud Sync:** You can now toggle Artwork Cache on or off directly in Create Backup, Restore Backup, and Sync Settings (enabled by default), and Google Drive / SyncYomi / WebDAV Sync now also syncs your cached artwork metadata so fresh installs load artwork right away.
+- Skips restoring dead local phone-only gallery banner file paths when moving to another device or install.
+
+### Thorough Clear Artwork & Image Cache + Automatic Old-Art Cleanup
+- **Clear Artwork & Image Cache with live size readout:** Added a dedicated Clear Artwork & Image Cache button in both Settings -> Data & Storage and Settings -> Artwork showing exact space used. Tapping it clears all downloaded cover/banner image cache files, all artwork provider lookup caches, preloaded snapshots, and orphaned local banner files while keeping your chosen custom covers and banners intact.
+- **Old artwork cache deletes immediately when you swap or reset art:** Changing a cover from the picker or your phone gallery, swapping a banner, disabling a banner, or resetting to default now immediately deletes the old image (including MangaDex/Kitsu preview thumbnails) from storage and memory so replaced artwork never piles up over time.
 
 ---
 
 ## Technical Details
 
-- `MangaInfoHeader.kt` & `AnimeInfoHeader.kt`: Computed `val isSoloCover = isBannerDisabled || effectiveArtworkModel == null` (and `chosenArtworkModel == null` for Anime) in portrait mode and routed `isSoloCover || detailsPageLayout == 0 || detailsPageLayout == 3` to `MangaAndSourceTitlesNuvioHero` / `AnimeAndSourceTitlesNuvioHero` with `isSoloCover = isSoloCover`, keeping the 172.dp centered solo-cover layout consistent with `ChimanewDetailsSwipePreview` regardless of `detailsPageLayout`.
-- `LibraryScreenModel.kt`: Retained lightweight batched AniList ID/MAL lookups (`fetchBatch`, `fetchBatchByMalIds` — 50 IDs per request) and removed the unbounded `libraryData.favorites.forEach { waterfallRepo.resolveArtwork(...) }` loop that triggered 11-provider crawls for unopened library entries.
-- `ChimanewHomeScreenModel.kt`: Guarded top-5 hero waterfall resolution with `artworkWaterfallRepository.getCached(...) == null` so cached hero entries skip redundant calls.
-- `AnilistCoverRepository.kt` & `OmniArtworkExtraProviders.kt`: Added process-wide `globalRateLimitedUntil` companion shield (`isGlobalRateLimited`, `markGlobalRateLimited`), replaced blocking `Thread.sleep(65_000L)` inside `aniListClient`'s OkHttp interceptor with fast-fail `IOException("AniList rate-limit cooldown active")`, and wired `fetchAniListAdaptationBanners` into the shared cooldown state.
-- `AnilistRateLimitShieldTest.kt`: Added JUnit 5 unit tests verifying global cooldown activation, expiry, non-shrinking max deadline, and `[1s..65s]` clamping.
+- `PreferenceRestorer.kt`: Skipped all legacy row-ID-bound keys (`PreferenceBackupCreator.isPerEntryIdPreferenceKey(key)`) during `restorePreferences` so older backups can never overwrite another entry's `pref_chimanew_*_banner_<id>`, framing, or exclusions.
+- `ArtworkWaterfallRepository.kt`: Added `extractAnilistMediaIdFromBannerUrl`, `isCustomBannerOwnedByDifferentEntry`, and `isCustomBannerMatchedToEntry` (combining slug validation, AniList numeric media-ID title lookup, and cross-entry waterfall cache ownership verification), wired into `getEffectiveArtwork`, `MangaInfoHeader.kt`, `AnimeInfoHeader.kt`, `ChimanewHomeScreenModel.kt`, `ChimanewDetailsSwipePreviewData.kt`, `MangaRestorer.kt`, and `AnimeRestorer.kt` with automatic cleanup of poisoned banner/framing prefs.
+- `KitsuCoverRepository.kt`, `NaverWebtoonCoverRepository.kt`, `KuaikanCoverRepository.kt`, `BookWalkerCoverRepository.kt`, `BangumiCoverRepository.kt`: Added `clearCache()` and wired all five into `ArtworkWaterfallRepository.clearCache()`.
+- `ChimanewArtworkCleanup.kt`: Added `expandEvictionUrls` (MangaDex `.512.jpg`/`.256.jpg` + Kitsu `/large/`/`/original/` variants), `computeArtworkCacheSizeBytes`, `clearAllArtworkCaches` (Coil disk + RAM + all 8 provider caches + backdrop cache + preload/palette caches + orphaned `custom_banners` pruning + Home refresh), and `resetAllCustomBanners`.
+- `MangaCoverScreenModel.kt`, `AnimeCoverScreenModel.kt`, `ArtworkPickerBottomSheet.kt`, `AnimeArtworkPickerBottomSheet.kt`: Wired old-cover/old-banner eviction and preload invalidation into gallery cover edits, custom cover deletes, and banner disable toggles.
+- `BackupOptions.kt`, `RestoreOptions.kt`, `SyncSettings.kt`, `SyncPreferences.kt`, `SyncSettingsSelector.kt`, `BackupCreator.kt`, `BackupRestorer.kt`, `SyncManager.kt`: Added explicit `artworkCache: Boolean = true` toggle across Create Backup, Restore Backup, and Sync (including `backupArtworkWaterfallCacheJson` and `backupAnilistTitleCacheJson` in `SyncManager`).
+- `SettingsDataScreen.kt` & `SettingsNuvioArtworkScreen.kt`: Added live-sized Clear Artwork & Image Cache (computed on `Dispatchers.IO`) and Reset All Custom Banners with confirmation dialogs.
+- Tests: Added `BannerMismatchGuardTest.kt` and expanded `ChimanewBackupPreferencesTest.kt` and `ChimanewArtworkCleanupTest.kt`.

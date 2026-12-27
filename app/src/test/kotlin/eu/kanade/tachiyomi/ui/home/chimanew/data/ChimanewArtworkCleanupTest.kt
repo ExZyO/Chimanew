@@ -81,4 +81,20 @@ class ChimanewArtworkCleanupTest {
         )
         assertNull(resolvedRemote)
     }
+
+    @Test
+    fun `expands MangaDex and Kitsu preview variants for complete disk cache eviction`() {
+        val mdVariants = ChimanewArtworkCleanup.expandEvictionUrls(
+            "https://uploads.mangadex.org/covers/abc/cover1.jpg.512.jpg",
+        )
+        assertTrue("https://uploads.mangadex.org/covers/abc/cover1.jpg" in mdVariants)
+        assertTrue("https://uploads.mangadex.org/covers/abc/cover1.jpg.512.jpg" in mdVariants)
+        assertTrue("https://uploads.mangadex.org/covers/abc/cover1.jpg.256.jpg" in mdVariants)
+
+        val kitsuVariants = ChimanewArtworkCleanup.expandEvictionUrls(
+            "https://media.kitsu.io/manga/poster_images/1/original.jpg",
+        )
+        assertTrue("https://media.kitsu.io/manga/poster_images/1/original.jpg" in kitsuVariants)
+        assertTrue("https://media.kitsu.io/manga/poster_images/1/large.jpg" in kitsuVariants)
+    }
 }

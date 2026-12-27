@@ -123,6 +123,7 @@ class AnimeCoverScreenModel(
             context.contentResolver.openInputStream(data)?.use {
                 try {
                     anime.editCover(Injekt.get(), it, coverCache = coverCache)
+                    eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateAnime(anime.id)
                     context.imageLoader.memoryCache?.clear()
                     notifyCoverUpdated(context)
                 } catch (e: Exception) {
@@ -137,6 +138,7 @@ class AnimeCoverScreenModel(
         screenModelScope.launchIO {
             try {
                 coverCache.deleteCustomCover(animeId)
+                eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateAnime(animeId)
                 updateAnime.awaitUpdateCoverLastModified(animeId)
                 context.imageLoader.memoryCache?.clear()
                 notifyCoverUpdated(context)

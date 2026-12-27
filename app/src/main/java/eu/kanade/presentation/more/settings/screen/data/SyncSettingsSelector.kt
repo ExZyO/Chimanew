@@ -128,9 +128,10 @@ private class SyncSettingsSelectorModel(
                 sourceNovelLibrary = syncSettings.sourceNovelLibrary,
                 // Chimahon <--
                 animeEntries = syncSettings.animeEntries,
-                // EaZy Nuvio+ / Chimanew: Separate covers & banners
+                // EaZy Nuvio+ / Chimanew: Separate covers, banners, and artwork cache
                 customCovers = syncSettings.customCovers,
                 customBanners = syncSettings.customBanners,
+                artworkCache = syncSettings.artworkCache,
             )
         }
 
@@ -156,9 +157,10 @@ private class SyncSettingsSelectorModel(
                 sourceNovelLibrary = backupOptions.sourceNovelLibrary,
                 // Chimahon <--
                 animeEntries = backupOptions.animeEntries,
-                // EaZy Nuvio+ / Chimanew: Separate covers & banners
+                // EaZy Nuvio+ / Chimanew: Separate covers, banners, and artwork cache
                 customCovers = backupOptions.customCovers,
                 customBanners = backupOptions.customBanners,
+                artworkCache = backupOptions.artworkCache,
             )
         }
     }

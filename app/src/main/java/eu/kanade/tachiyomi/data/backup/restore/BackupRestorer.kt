@@ -178,6 +178,8 @@ class BackupRestorer(
                     backup.backupAnimeCategories.takeIf { options.categories },
                 )
                 restoreGlobalStats(backup.backupMangaStats, backup.backupAnkiStats)
+            }
+            if (options.artworkCache) {
                 restoreArtworkCaches(
                     backup.backupArtworkWaterfallCacheJson,
                     backup.backupAnilistTitleCacheJson,

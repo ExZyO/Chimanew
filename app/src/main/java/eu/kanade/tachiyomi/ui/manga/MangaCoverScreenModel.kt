@@ -125,7 +125,20 @@ class MangaCoverScreenModel(
         screenModelScope.launchIO {
             context.contentResolver.openInputStream(data)?.use {
                 try {
+                    val getCustomMangaInfo = Injekt.get<GetCustomMangaInfo>()
+                    val setCustomMangaInfo = Injekt.get<SetCustomMangaInfo>()
+                    val currentInfo = getCustomMangaInfo.get(manga.id)
+                    val previousCustomCoverUrl = currentInfo?.thumbnailUrl
                     manga.editCover(Injekt.get(), it, updateManga, coverCache)
+                    if (currentInfo != null && currentInfo.thumbnailUrl != null) {
+                        setCustomMangaInfo.set(currentInfo.copy(thumbnailUrl = null))
+                    }
+                    eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                        context = context,
+                        oldUrl = previousCustomCoverUrl,
+                        preserveUrls = setOfNotNull(manga.ogThumbnailUrl),
+                    )
+                    eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateManga(manga.id)
                     context.imageLoader.memoryCache?.clear()
                     notifyCoverUpdated(context)
                 } catch (e: Exception) {
@@ -136,16 +149,24 @@ class MangaCoverScreenModel(
     }
 
     fun deleteCustomCover(context: Context) {
-        val mangaId = state.value?.id ?: return
+        val manga = state.value ?: return
+        val mangaId = manga.id
         screenModelScope.launchIO {
             try {
-                coverCache.deleteCustomCover(mangaId)
                 val getCustomMangaInfo = Injekt.get<GetCustomMangaInfo>()
                 val setCustomMangaInfo = Injekt.get<SetCustomMangaInfo>()
                 val currentInfo = getCustomMangaInfo.get(mangaId)
+                val previousCustomCoverUrl = currentInfo?.thumbnailUrl
+                coverCache.deleteCustomCover(mangaId)
                 if (currentInfo != null && currentInfo.thumbnailUrl != null) {
                     setCustomMangaInfo.set(currentInfo.copy(thumbnailUrl = null))
                 }
+                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                    context = context,
+                    oldUrl = previousCustomCoverUrl,
+                    preserveUrls = setOfNotNull(manga.ogThumbnailUrl),
+                )
+                eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateManga(mangaId)
                 updateManga.awaitUpdateCoverLastModified(mangaId)
                 context.imageLoader.memoryCache?.clear()
                 notifyCoverUpdated(context)

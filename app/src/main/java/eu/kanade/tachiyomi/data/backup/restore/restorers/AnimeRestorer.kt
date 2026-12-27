@@ -228,10 +228,36 @@ class AnimeRestorer(
         restoreExcludedScanlators(anime, excludedScanlators)
         updateAnimeInteractor.awaitUpdateFetchInterval(anime, now, currentFetchWindow)
         if (!customBannerUrl.isNullOrBlank()) {
-            preferences.animeCustomBannerUrl(anime.id).set(customBannerUrl)
+            val localMissing = customBannerUrl.startsWith("file:", ignoreCase = true) &&
+                !runCatching { java.io.File(java.net.URI(customBannerUrl)).exists() }.getOrDefault(false)
+            if (!localMissing) {
+                val title = anime.ogTitle ?: anime.title
+                val waterfallRepo = runCatching { Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository>() }.getOrNull()
+                val isValid = waterfallRepo?.isCustomBannerMatchedToEntry(
+                    customBannerUrl,
+                    title,
+                    eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME,
+                ) ?: true
+                if (isValid) {
+                    preferences.animeCustomBannerUrl(anime.id).set(customBannerUrl)
+                }
+            }
         }
         if (!customHeroBannerUrl.isNullOrBlank()) {
-            preferences.animeCustomHeroBannerUrl(anime.id).set(customHeroBannerUrl)
+            val localMissing = customHeroBannerUrl.startsWith("file:", ignoreCase = true) &&
+                !runCatching { java.io.File(java.net.URI(customHeroBannerUrl)).exists() }.getOrDefault(false)
+            if (!localMissing) {
+                val title = anime.ogTitle ?: anime.title
+                val waterfallRepo = runCatching { Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository>() }.getOrNull()
+                val isValid = waterfallRepo?.isCustomBannerMatchedToEntry(
+                    customHeroBannerUrl,
+                    title,
+                    eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME,
+                ) ?: true
+                if (isValid) {
+                    preferences.animeCustomHeroBannerUrl(anime.id).set(customHeroBannerUrl)
+                }
+            }
         }
         if (bannerFocalX != 0f || bannerFocalY != 0f || bannerZoom != 1f) {
             preferences.animeBannerFocalX(anime.id).set(bannerFocalX)

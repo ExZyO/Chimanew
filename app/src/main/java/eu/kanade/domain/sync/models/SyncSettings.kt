@@ -21,7 +21,8 @@ data class SyncSettings(
     val sourceNovelLibrary: Boolean = true,
     // Chimahon <--
     val animeEntries: Boolean = true,
-    // EaZy Nuvio+ / Chimanew: Separate covers & banners sync options
+    // EaZy Nuvio+ / Chimanew: Separate covers, banners, and artwork cache sync options
     val customCovers: Boolean = true,
     val customBanners: Boolean = true,
+    val artworkCache: Boolean = true,
 )

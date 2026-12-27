@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.ui.home.chimanew.data.CategoryArtworkRulesConfig
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
+import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
@@ -83,6 +84,11 @@ class PreferenceRestorer(
         val backupAnimeCategoriesById = backupAnimeCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         toRestore.forEach { (key, value) ->
+            // Never restore legacy SQLite-row-ID-bound per-entry banner/framing/exclusion keys from
+            // older backups — row IDs shift on restore and cause cross-entry mismatches (e.g. One Piece
+            // banner on Your Throne). Per-entry artwork is restored cleanly by (source, url) via
+            // BackupManga / BackupAnime instead.
+            if (shouldSkipPerEntryIdPreferenceKey(key)) return@forEach
             try {
                 when (value) {
                     is IntPreferenceValue -> {
@@ -234,6 +240,10 @@ class PreferenceRestorer(
             ignoreUnknownKeys = true
             isLenient = true
             encodeDefaults = false
+        }
+
+        internal fun shouldSkipPerEntryIdPreferenceKey(key: String): Boolean {
+            return PreferenceBackupCreator.isPerEntryIdPreferenceKey(key)
         }
 
         internal fun remapCategoryArtworkRulesJson(

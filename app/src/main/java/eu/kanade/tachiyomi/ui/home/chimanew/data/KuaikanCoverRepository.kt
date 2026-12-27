@@ -52,6 +52,11 @@ class KuaikanCoverRepository(
         return System.currentTimeMillis() < rateLimitedUntil
     }
 
+    fun clearCache() {
+        cache.clear()
+        rateLimitedUntil = 0L
+    }
+
     fun getCached(query: String): KuaikanArtwork? = cache[normalizeKey(query)]
 
     suspend fun fetchArtwork(query: String): KuaikanArtwork? {

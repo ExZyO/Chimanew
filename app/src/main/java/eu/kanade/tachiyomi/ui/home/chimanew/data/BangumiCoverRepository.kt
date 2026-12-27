@@ -62,6 +62,11 @@ class BangumiCoverRepository(
         return System.currentTimeMillis() < rateLimitedUntil
     }
 
+    fun clearCache() {
+        cache.clear()
+        rateLimitedUntil = 0L
+    }
+
     fun getCached(query: String, isAnime: Boolean = false): BangumiArtwork? {
         val key = normalizeKey(query)
         val cacheKey = if (isAnime) "anime:$key" else "manga:$key"

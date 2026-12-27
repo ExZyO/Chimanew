@@ -124,6 +124,7 @@ class SyncManager(
             // EaZy Nuvio+ / Chimanew: Separate covers & banners
             customCovers = syncOptions.customCovers,
             customBanners = syncOptions.customBanners,
+            artworkCache = syncOptions.artworkCache,
         )
 
         logcat(LogPriority.DEBUG) { "Begin create backup" }
@@ -157,6 +158,9 @@ class SyncManager(
             backupSourceNovels = backupSourceNovels,
             backupNovelExtensionRepo = backupCreator.backupNovelExtensionRepos(backupOptions),
             // Chimahon <--
+            // Chimanew artwork metadata caches
+            backupArtworkWaterfallCacheJson = backupCreator.backupArtworkWaterfallCache(backupOptions),
+            backupAnilistTitleCacheJson = backupCreator.backupAnilistTitleCache(backupOptions),
         )
         logcat(LogPriority.DEBUG) { "End create backup" }
 
@@ -251,6 +255,8 @@ class SyncManager(
             backupNovelCategories = remoteBackup.backupNovelCategories,
             backupSourceNovels = remoteSourceNovels,
             // Chimahon <--
+            backupArtworkWaterfallCacheJson = remoteBackup.backupArtworkWaterfallCacheJson,
+            backupAnilistTitleCacheJson = remoteBackup.backupAnilistTitleCacheJson,
         )
 
         // It's local sync no need to restore data. (just update remote data)
@@ -281,6 +287,7 @@ class SyncManager(
                     sourceNovelLibrary = true,
                     // Chimahon <--
                     animeEntries = true,
+                    artworkCache = syncOptions.artworkCache,
                 ),
             )
 

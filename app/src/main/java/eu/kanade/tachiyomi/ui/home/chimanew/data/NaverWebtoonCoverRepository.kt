@@ -54,6 +54,11 @@ class NaverWebtoonCoverRepository(
         return System.currentTimeMillis() < rateLimitedUntil
     }
 
+    fun clearCache() {
+        cache.clear()
+        rateLimitedUntil = 0L
+    }
+
     fun getCached(query: String): NaverWebtoonArtwork? = cache[normalizeKey(query)]
 
     suspend fun fetchArtwork(query: String, globalQuery: String? = null): NaverWebtoonArtwork? {

@@ -256,11 +256,11 @@ fun MangaInfoBox(
         }
     }
 
-    val isCustomBannerValid = remember(customBannerUrl, manga.title, manga.ogTitle) {
+    val isCustomBannerValid = remember(customBannerUrl, manga.title, manga.ogTitle, unifiedArtwork) {
         customBannerUrl.isBlank() ||
             customBannerUrl.equals("NONE", ignoreCase = true) ||
             customBannerUrl.equals("COVER", ignoreCase = true) ||
-            ArtworkWaterfallRepository.isCustomBannerValidForEntry(customBannerUrl, manga.ogTitle ?: manga.title)
+            waterfallRepo.isCustomBannerMatchedToEntry(customBannerUrl, manga.ogTitle ?: manga.title)
     }
     val effectiveCustomBanner = if (isCustomBannerValid) customBannerUrl else null
 
@@ -273,6 +273,9 @@ fun MangaInfoBox(
                 "Automatically cleaned mismatched custom banner '$customBannerUrl' for '${manga.title}' (id=${manga.id})"
             }
             chimanewPreferences.mangaCustomBannerUrl(manga.id).delete()
+            chimanewPreferences.mangaBannerFocalX(manga.id).delete()
+            chimanewPreferences.mangaBannerFocalY(manga.id).delete()
+            chimanewPreferences.mangaBannerZoom(manga.id).delete()
         }
     }
 

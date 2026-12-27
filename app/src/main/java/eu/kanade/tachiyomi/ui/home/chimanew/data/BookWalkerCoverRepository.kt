@@ -44,6 +44,11 @@ class BookWalkerCoverRepository(
         return System.currentTimeMillis() < rateLimitedUntil
     }
 
+    fun clearCache() {
+        cache.clear()
+        rateLimitedUntil = 0L
+    }
+
     fun getCached(query: String): BookWalkerArtwork? = cache[normalizeKey(query)]
 
     suspend fun fetchArtwork(query: String): BookWalkerArtwork? {

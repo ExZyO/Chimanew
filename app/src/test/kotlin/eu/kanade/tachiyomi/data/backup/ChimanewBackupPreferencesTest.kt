@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.data.backup
 
+import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
+import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.ui.home.chimanew.data.CategoryArtworkRule
 import eu.kanade.tachiyomi.ui.home.chimanew.data.CategoryArtworkRulesConfig
@@ -35,6 +37,32 @@ class ChimanewBackupPreferencesTest {
         assertFalse(PreferenceBackupCreator.isPerEntryIdPreferenceKey("pref_chimanew_artwork_cover_order"))
         assertFalse(PreferenceBackupCreator.isPerEntryIdPreferenceKey("pref_chimanew_category_artwork_rules_config"))
         assertFalse(PreferenceBackupCreator.isPerEntryIdPreferenceKey("pref_chimanew_details_background_mode"))
+    }
+
+    @Test
+    fun `preference restorer skips legacy row-ID-bound per-entry banner keys from older backups`() {
+        assertTrue(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_manga_banner_15"))
+        assertTrue(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_manga_hero_banner_15"))
+        assertTrue(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_manga_banner_fx_15"))
+        assertTrue(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_anime_banner_8"))
+        assertFalse(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_details_background_mode"))
+        assertFalse(PreferenceRestorer.shouldSkipPerEntryIdPreferenceKey("pref_chimanew_category_artwork_rules_config"))
+    }
+
+    @Test
+    fun `backup and restore options round-trip artworkCache toggle with backward compatibility`() {
+        val backupOff = BackupOptions(artworkCache = false)
+        assertFalse(BackupOptions.fromBooleanArray(backupOff.asBooleanArray()).artworkCache)
+        val backupOn = BackupOptions(artworkCache = true)
+        assertTrue(BackupOptions.fromBooleanArray(backupOn.asBooleanArray()).artworkCache)
+        // Older shorter array defaults artworkCache to true
+        assertTrue(BackupOptions.fromBooleanArray(BooleanArray(17) { true }).artworkCache)
+
+        val restoreOff = RestoreOptions(artworkCache = false)
+        assertFalse(RestoreOptions.fromBooleanArray(restoreOff.asBooleanArray()).artworkCache)
+        val restoreOn = RestoreOptions(artworkCache = true)
+        assertTrue(RestoreOptions.fromBooleanArray(restoreOn.asBooleanArray()).artworkCache)
+        assertTrue(RestoreOptions.fromBooleanArray(BooleanArray(9) { true }).artworkCache)
     }
 
     @Test

@@ -382,6 +382,7 @@ fun AnimeArtworkPickerBottomSheet(
                                                 }
                                             }
                                         }
+                                        eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateAnime(anime.id)
                                         context.imageLoader.memoryCache?.clear()
                                         ChimanewHomeScreenModel.triggerRefresh()
                                         context.toast("Cover applied")
@@ -401,6 +402,7 @@ fun AnimeArtworkPickerBottomSheet(
                                         coverCache.deleteCustomCover(anime.id)
                                         updateAnime.awaitUpdateCoverLastModified(anime.id)
                                     }
+                                    eu.kanade.tachiyomi.ui.home.chimanew.components.ChimanewDetailsPreloadCache.invalidateAnime(anime.id)
                                     context.imageLoader.memoryCache?.clear()
                                     ChimanewHomeScreenModel.triggerRefresh()
                                     context.toast("Cover reset to default")

@@ -312,14 +312,14 @@ class BackupCreator(
     }
 
     suspend fun backupArtworkWaterfallCache(options: BackupOptions): String? {
-        if (!options.appSettings) return null
+        if (!options.artworkCache) return null
         return withContext(Dispatchers.IO) {
             Injekt.get<ArtworkWaterfallRepository>().exportCacheJson()
         }
     }
 
     suspend fun backupAnilistTitleCache(options: BackupOptions): String? {
-        if (!options.appSettings) return null
+        if (!options.artworkCache) return null
         return withContext(Dispatchers.IO) {
             Injekt.get<AnilistCoverRepository>().exportCacheJson()
         }

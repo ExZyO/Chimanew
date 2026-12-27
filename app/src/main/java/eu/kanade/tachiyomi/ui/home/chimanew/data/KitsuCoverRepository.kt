@@ -53,6 +53,12 @@ class KitsuCoverRepository(
 
     private fun isRateLimited(): Boolean = System.currentTimeMillis() < rateLimitedUntil
 
+    fun clearCache() {
+        titleCache.clear()
+        idCache.clear()
+        rateLimitedUntil = 0L
+    }
+
     fun getCached(kitsuId: Long): KitsuMediaArtwork? = idCache[kitsuId]
 
     fun getCachedByTitle(rawTitle: String, isAnime: Boolean = false): KitsuMediaArtwork? {

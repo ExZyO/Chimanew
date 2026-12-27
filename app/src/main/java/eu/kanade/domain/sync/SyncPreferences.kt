@@ -95,9 +95,10 @@ class SyncPreferences(
             sourceNovelLibrary = preferenceStore.getBoolean("sync_source_novel_library", true).get(),
             // Chimahon <--
             animeEntries = preferenceStore.getBoolean("anime_entries", true).get(),
-            // EaZy Nuvio+ / Chimanew: Separate covers & banners
+            // EaZy Nuvio+ / Chimanew: Separate covers, banners, and artwork cache
             customCovers = preferenceStore.getBoolean("sync_customCovers", true).get(),
             customBanners = preferenceStore.getBoolean("sync_customBanners", true).get(),
+            artworkCache = preferenceStore.getBoolean("sync_artworkCache", true).get(),
         )
     }
 
@@ -122,9 +123,10 @@ class SyncPreferences(
         preferenceStore.getBoolean("sync_source_novel_library", true).set(syncSettings.sourceNovelLibrary)
         // Chimahon <--
         preferenceStore.getBoolean("anime_entries", true).set(syncSettings.animeEntries)
-        // EaZy Nuvio+ / Chimanew: Separate covers & banners
+        // EaZy Nuvio+ / Chimanew: Separate covers, banners, and artwork cache
         preferenceStore.getBoolean("sync_customCovers", true).set(syncSettings.customCovers)
         preferenceStore.getBoolean("sync_customBanners", true).set(syncSettings.customBanners)
+        preferenceStore.getBoolean("sync_artworkCache", true).set(syncSettings.artworkCache)
     }
 
     fun getSyncTriggerOptions(): SyncTriggerOptions {

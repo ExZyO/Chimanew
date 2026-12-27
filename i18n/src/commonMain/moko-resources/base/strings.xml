@@ -230,9 +230,12 @@
     <string name="pref_chimanew_diagnostics_cleared">Diagnostic logs cleared</string>
     <string name="pref_chimanew_diagnostics_copied">Copied %d diagnostic log events to clipboard</string>
     <string name="pref_chimanew_diagnostics_empty">No diagnostic log events recorded yet</string>
-    <string name="pref_chimanew_reset_artwork_cache">Reset Artwork Cache</string>
-    <string name="pref_chimanew_reset_artwork_cache_summary">Flush cached artwork to re-query active sources for all series</string>
-    <string name="pref_chimanew_artwork_cache_cleared">Artwork cache cleared successfully</string>
+    <string name="pref_chimanew_reset_artwork_cache">Clear Artwork &amp; Image Cache</string>
+    <string name="pref_chimanew_reset_artwork_cache_summary">Clear cached artwork lookups and downloaded cover/banner image files so fresh art is fetched when needed</string>
+    <string name="pref_chimanew_artwork_cache_cleared">Artwork cache cleared (%s freed)</string>
+    <string name="pref_chimanew_reset_custom_banners">Reset All Custom Banners</string>
+    <string name="pref_chimanew_reset_custom_banners_summary">Remove all per-entry custom banner overrides and framing so every entry uses its matched banner</string>
+    <string name="pref_chimanew_custom_banners_reset">Reset %d custom banner settings</string>
     <string name="pref_chimanew_category_artwork_rules_title">Category Artwork Rules</string>
     <string name="pref_chimanew_category_artwork_rules_summary">Assign specific cover &amp; banner sources per category with priority order</string>
     <string name="pref_chimanew_category_artwork_all_other">All Other Categories / Uncategorized</string>
@@ -1371,6 +1374,8 @@
     <string name="custom_covers">Custom covers</string>
     <string name="custom_banner">Custom banner</string>
     <string name="custom_banners">Custom banners</string>
+    <string name="artwork_cache">Artwork cache</string>
+    <string name="pref_clear_artwork_cache">Clear artwork &amp; image cache</string>
     <string name="manga_cover">Cover</string>
     <string name="cover_saved">Cover saved</string>
     <string name="error_saving_cover">Error saving cover</string>

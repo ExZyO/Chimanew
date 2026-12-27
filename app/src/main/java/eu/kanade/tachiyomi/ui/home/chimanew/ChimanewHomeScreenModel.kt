@@ -763,7 +763,7 @@ class ChimanewHomeScreenModel(
             ): HomeMangaItem {
                 val cachedArt = artworkWaterfallRepository.getCached(title, mangaId = mangaId, mediaType = MEDIA_TYPE_MANGA)
                 val rawHeroBanner = preferences.mangaCustomHeroBannerUrl(mangaId).get().takeIf { it.isNotBlank() }
-                val customHeroBanner = if (rawHeroBanner != null && !ArtworkWaterfallRepository.isCustomBannerValidForEntry(rawHeroBanner, title)) {
+                val customHeroBanner = if (rawHeroBanner != null && !artworkWaterfallRepository.isCustomBannerMatchedToEntry(rawHeroBanner, title, MEDIA_TYPE_MANGA)) {
                     preferences.mangaCustomHeroBannerUrl(mangaId).delete()
                     null
                 } else {
@@ -1091,7 +1091,13 @@ class ChimanewHomeScreenModel(
                 historyId: Long? = null,
             ): HomeMangaItem {
                 val cachedArt = artworkWaterfallRepository.getCached(title, mangaId = animeId, mediaType = MEDIA_TYPE_ANIME)
-                val customHeroBanner = preferences.animeCustomHeroBannerUrl(animeId).get().takeIf { it.isNotBlank() }
+                val rawHeroBanner = preferences.animeCustomHeroBannerUrl(animeId).get().takeIf { it.isNotBlank() }
+                val customHeroBanner = if (rawHeroBanner != null && !artworkWaterfallRepository.isCustomBannerMatchedToEntry(rawHeroBanner, title, MEDIA_TYPE_ANIME)) {
+                    preferences.animeCustomHeroBannerUrl(animeId).delete()
+                    null
+                } else {
+                    rawHeroBanner
+                }
                 return HomeMangaItem(
                     mangaId = animeId,
                     title = title,

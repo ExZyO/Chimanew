@@ -98,6 +98,7 @@ object NuvioPaletteColorCache {
     private val cache = ConcurrentHashMap<String, Color>()
     operator fun get(key: String): Color? = cache[key]
     operator fun set(key: String, color: Color) { cache[key] = color }
+    fun clear() { cache.clear() }
 }
 
 @Composable

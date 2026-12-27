@@ -370,6 +370,15 @@ object SettingsDataScreen : SearchableSettings {
         var novelChapterCacheReadableSizeSema by remember { mutableIntStateOf(0) }
         val novelChapterCacheReadableSize = remember(novelChapterCacheReadableSizeSema) { novelChapterCache.readableSize }
 
+        var artworkCacheSizeSema by remember { mutableIntStateOf(0) }
+        var artworkCacheReadableSize by remember { mutableStateOf("...") }
+        LaunchedEffect(artworkCacheSizeSema) {
+            artworkCacheReadableSize = withContext(Dispatchers.IO) {
+                val bytes = eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.computeArtworkCacheSizeBytes(context)
+                eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.formatCacheSize(context, bytes)
+            }
+        }
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_storage_usage),
             preferenceItems = persistentListOf(
@@ -433,6 +442,25 @@ object SettingsDataScreen : SearchableSettings {
                                 withUIContext {
                                     context.toast(context.stringResource(MR.strings.cache_deleted, deletedFiles))
                                     novelChapterCacheReadableSizeSema++
+                                }
+                            } catch (e: Throwable) {
+                                logcat(LogPriority.ERROR, e)
+                                withUIContext { context.toast(MR.strings.cache_delete_error) }
+                            }
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_clear_artwork_cache),
+                    subtitle = stringResource(MR.strings.used_cache, artworkCacheReadableSize),
+                    onClick = {
+                        scope.launchNonCancellable {
+                            try {
+                                val freed = eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.clearAllArtworkCaches(context)
+                                val freedText = eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.formatCacheSize(context, freed)
+                                withUIContext {
+                                    context.toast(context.stringResource(MR.strings.pref_chimanew_artwork_cache_cleared, freedText))
+                                    artworkCacheSizeSema++
                                 }
                             } catch (e: Throwable) {
                                 logcat(LogPriority.ERROR, e)

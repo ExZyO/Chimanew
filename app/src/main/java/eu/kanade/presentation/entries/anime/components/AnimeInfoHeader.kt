@@ -157,7 +157,27 @@ fun AnimeInfoBox(
     val bannerFocalY by chimanewPreferences.animeBannerFocalY(anime.id).collectAsState()
     val bannerZoom by chimanewPreferences.animeBannerZoom(anime.id).collectAsState()
     val customBannerUrl by chimanewPreferences.animeCustomBannerUrl(anime.id).collectAsState()
-    val banner = customBannerUrl
+    val waterfallRepo = remember { Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository>() }
+    val animeLookupTitle = remember(anime.ogTitle, anime.title) { anime.ogTitle ?: anime.title }
+    val isCustomBannerValid = remember(customBannerUrl, animeLookupTitle) {
+        customBannerUrl.isBlank() ||
+            customBannerUrl.equals("NONE", ignoreCase = true) ||
+            customBannerUrl.equals("COVER", ignoreCase = true) ||
+            waterfallRepo.isCustomBannerMatchedToEntry(
+                bannerUrl = customBannerUrl,
+                entryTitle = animeLookupTitle,
+                mediaType = eu.kanade.tachiyomi.ui.home.chimanew.MEDIA_TYPE_ANIME,
+            )
+    }
+    androidx.compose.runtime.LaunchedEffect(isCustomBannerValid, customBannerUrl, anime.id) {
+        if (!isCustomBannerValid && customBannerUrl.isNotBlank()) {
+            chimanewPreferences.animeCustomBannerUrl(anime.id).delete()
+            chimanewPreferences.animeBannerFocalX(anime.id).delete()
+            chimanewPreferences.animeBannerFocalY(anime.id).delete()
+            chimanewPreferences.animeBannerZoom(anime.id).delete()
+        }
+    }
+    val banner = if (isCustomBannerValid) customBannerUrl else ""
 
     val isBannerDisabled = detailsPageLayout == 3 || detailsBackdropArtwork == 3 || banner.equals("NONE", ignoreCase = true)
     val chosenArtworkModel: Any? = when {

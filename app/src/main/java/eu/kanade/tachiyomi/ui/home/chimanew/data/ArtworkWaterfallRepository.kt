@@ -506,12 +506,27 @@ class ArtworkWaterfallRepository(
                 else -> preferences.mangaCustomBannerUrl(mangaId).get()
             }.takeIf { it.isNotBlank() }
 
-            if (rawPref != null && !entryTitle.isNullOrBlank() && !isCustomBannerValidForEntry(rawPref, entryTitle)) {
+            if (rawPref != null && !entryTitle.isNullOrBlank() && !isCustomBannerMatchedToEntry(rawPref, entryTitle, mediaType)) {
                 logcat(LogPriority.WARN) { "Discarding mismatched custom banner '$rawPref' for '$entryTitle' (id=$mangaId)" }
                 when (mediaType) {
-                    MEDIA_TYPE_ANIME -> preferences.animeCustomBannerUrl(mangaId).delete()
-                    MEDIA_TYPE_NOVEL -> preferences.novelCustomBannerUrl(mangaId).delete()
-                    else -> preferences.mangaCustomBannerUrl(mangaId).delete()
+                    MEDIA_TYPE_ANIME -> {
+                        preferences.animeCustomBannerUrl(mangaId).delete()
+                        preferences.animeBannerFocalX(mangaId).delete()
+                        preferences.animeBannerFocalY(mangaId).delete()
+                        preferences.animeBannerZoom(mangaId).delete()
+                    }
+                    MEDIA_TYPE_NOVEL -> {
+                        preferences.novelCustomBannerUrl(mangaId).delete()
+                        preferences.novelBannerFocalX(mangaId).delete()
+                        preferences.novelBannerFocalY(mangaId).delete()
+                        preferences.novelBannerZoom(mangaId).delete()
+                    }
+                    else -> {
+                        preferences.mangaCustomBannerUrl(mangaId).delete()
+                        preferences.mangaBannerFocalX(mangaId).delete()
+                        preferences.mangaBannerFocalY(mangaId).delete()
+                        preferences.mangaBannerZoom(mangaId).delete()
+                    }
                 }
                 null
             } else {
@@ -639,18 +654,77 @@ class ArtworkWaterfallRepository(
         }
     }
 
+    fun isCustomBannerMatchedToEntry(
+        bannerUrl: String,
+        entryTitle: String,
+        mediaType: Int = MEDIA_TYPE_MANGA,
+    ): Boolean {
+        if (bannerUrl.isBlank() || bannerUrl.equals("NONE", ignoreCase = true) || bannerUrl.equals("COVER", ignoreCase = true)) {
+            return true
+        }
+        if (bannerUrl.startsWith("file:", ignoreCase = true) || bannerUrl.startsWith("content:", ignoreCase = true)) {
+            return true
+        }
+        if (entryTitle.isBlank()) return true
+
+        val key = makeKey(entryTitle, mediaType)
+        val ownRaw = cache[key] ?: (if (mediaType == MEDIA_TYPE_MANGA) cache[cleanTitle(entryTitle)] else null)
+        val ownBanners = ownRaw?.let { raw ->
+            (raw.allAvailableBanners + raw.bannerOptions.map { it.url }).toSet()
+        }.orEmpty()
+
+        val prefix = when (mediaType) {
+            MEDIA_TYPE_ANIME -> "anime:"
+            MEDIA_TYPE_NOVEL -> "novel:"
+            else -> "manga:"
+        }
+        val otherEntries = HashMap<String, Collection<String>>()
+        for ((cacheKey, art) in cache) {
+            if (art.allAvailableBanners.isEmpty() && art.bannerOptions.isEmpty()) continue
+            val isSameMedia = cacheKey.startsWith(prefix) || (mediaType == MEDIA_TYPE_MANGA && !cacheKey.contains(":"))
+            if (!isSameMedia) continue
+            val otherTitle = cacheKey.substringAfter(':', cacheKey)
+            val urls = if (art.bannerOptions.isNotEmpty()) {
+                art.allAvailableBanners + art.bannerOptions.map { it.url }
+            } else {
+                art.allAvailableBanners
+            }
+            if (urls.isNotEmpty()) {
+                otherEntries[otherTitle] = urls
+            }
+        }
+
+        return !isCustomBannerOwnedByDifferentEntry(
+            bannerUrl = bannerUrl,
+            entryTitle = entryTitle,
+            ownBanners = ownBanners,
+            otherEntriesByTitle = otherEntries,
+            anilistCachedTitlesById = { alId ->
+                anilistRepo.getCached(alId)?.let { al ->
+                    listOfNotNull(al.englishTitle, al.romajiTitle, al.nativeTitle) + al.synonyms
+                }
+            },
+        )
+    }
+
     fun clearCache() {
         cache.clear()
+        mangaCategoriesCache.clear()
         try {
             if (cacheFile.exists()) {
                 cacheFile.delete()
             }
         } catch (_: Exception) {}
         anilistRepo.clearCache()
+        kitsuRepo.clearCache()
         mangadexRepo.clearCache()
+        naverRepo.clearCache()
+        kuaikanRepo.clearCache()
+        bookwalkerRepo.clearCache()
+        bangumiRepo.clearCache()
         extraProviders.clearCache()
         ChimanewDiagnostics.log(DiagnosticCategory.ARTWORK, "Cache") {
-            "Cleared entire persistent artwork waterfall cache, AniList cache, and MangaDex cache"
+            "Cleared entire persistent artwork waterfall cache and all provider caches"
         }
     }
 
@@ -1490,6 +1564,58 @@ class ArtworkWaterfallRepository(
             "the", "a", "an", "and", "or", "of", "in", "to", "for", "with",
             "on", "at", "by", "from", "is", "it", "s", "no", "not", "i", "me", "my",
         )
+
+        private val ANILIST_BANNER_ID_REGEX = Regex(
+            """anilistcdn/media/(?:manga|anime)/banner/(\d+)(?:[-/.]|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun extractAnilistMediaIdFromBannerUrl(bannerUrl: String): Long? {
+            return ANILIST_BANNER_ID_REGEX.find(bannerUrl)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        }
+
+        fun isCustomBannerOwnedByDifferentEntry(
+            bannerUrl: String,
+            entryTitle: String,
+            ownBanners: Collection<String>,
+            otherEntriesByTitle: Map<String, Collection<String>>,
+            anilistCachedTitlesById: (Long) -> List<String>? = { null },
+        ): Boolean {
+            val candidate = bannerUrl.trim()
+            if (candidate.isEmpty() || candidate.equals("NONE", ignoreCase = true) || candidate.equals("COVER", ignoreCase = true)) {
+                return false
+            }
+            if (candidate.startsWith("file:", ignoreCase = true) || candidate.startsWith("content:", ignoreCase = true)) {
+                return false
+            }
+            if (!isCustomBannerValidForEntry(candidate, entryTitle)) {
+                return true
+            }
+            if (ownBanners.any { it.trim() == candidate }) {
+                return false
+            }
+
+            // 1. Exact AniList media ID check (catches numeric filenames like 30013-xyz.jpg)
+            val alId = extractAnilistMediaIdFromBannerUrl(candidate)
+            if (alId != null) {
+                val alTitles = anilistCachedTitlesById(alId)?.filter { it.isNotBlank() }.orEmpty()
+                if (alTitles.isNotEmpty() && !isTitleMatch(entryTitle, alTitles)) {
+                    return true
+                }
+            }
+
+            // 2. Cross-entry waterfall ownership check (catches AniList, Kitsu, Naver, Webtoons, Kuaikan, Bangumi)
+            val normalizedEntry = cleanTitle(entryTitle)
+            for ((otherTitle, otherBanners) in otherEntriesByTitle) {
+                if (otherBanners.any { it.trim() == candidate }) {
+                    if (!isTitleMatch(normalizedEntry, listOf(otherTitle))) {
+                        return true
+                    }
+                }
+            }
+
+            return false
+        }
 
         fun isCustomBannerValidForEntry(bannerUrl: String, title: String): Boolean {
             if (bannerUrl.isBlank() || bannerUrl.equals("NONE", ignoreCase = true) || bannerUrl.equals("COVER", ignoreCase = true)) {

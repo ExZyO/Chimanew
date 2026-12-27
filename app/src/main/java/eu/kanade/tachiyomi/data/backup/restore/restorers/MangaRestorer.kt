@@ -649,8 +649,15 @@ class MangaRestorer(
 
     private fun restoreCustomBanner(manga: Manga, bannerUrl: String?) {
         if (bannerUrl == null) return
+        if (bannerUrl.startsWith("file:", ignoreCase = true)) {
+            val exists = runCatching { java.io.File(java.net.URI(bannerUrl)).exists() }.getOrDefault(false)
+            if (!exists) return
+        }
         val title = manga.ogTitle ?: manga.title
-        if (!eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(bannerUrl, title)) {
+        val waterfallRepo = runCatching { Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository>() }.getOrNull()
+        val isValid = waterfallRepo?.isCustomBannerMatchedToEntry(bannerUrl, title)
+            ?: eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(bannerUrl, title)
+        if (!isValid) {
             preferences.mangaCustomBannerUrl(manga.id).delete()
             return
         }
@@ -664,8 +671,15 @@ class MangaRestorer(
 
     private fun restoreCustomHeroBanner(manga: Manga, heroBannerUrl: String?) {
         if (heroBannerUrl.isNullOrBlank()) return
+        if (heroBannerUrl.startsWith("file:", ignoreCase = true)) {
+            val exists = runCatching { java.io.File(java.net.URI(heroBannerUrl)).exists() }.getOrDefault(false)
+            if (!exists) return
+        }
         val title = manga.ogTitle ?: manga.title
-        if (!eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(heroBannerUrl, title)) {
+        val waterfallRepo = runCatching { Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository>() }.getOrNull()
+        val isValid = waterfallRepo?.isCustomBannerMatchedToEntry(heroBannerUrl, title)
+            ?: eu.kanade.tachiyomi.ui.home.chimanew.data.ArtworkWaterfallRepository.isCustomBannerValidForEntry(heroBannerUrl, title)
+        if (!isValid) {
             preferences.mangaCustomHeroBannerUrl(manga.id).delete()
             return
         }

@@ -27,9 +27,10 @@ data class BackupOptions(
     val sourceNovelLibrary: Boolean = true,
     // Chimahon <--
     val animeEntries: Boolean = true,
-    // EaZy Nuvio+ / Chimanew: Separate toggles for custom covers and banners
+    // EaZy Nuvio+ / Chimanew: Separate toggles for custom covers, banners, and artwork lookup cache
     val customCovers: Boolean = true,
     val customBanners: Boolean = true,
+    val artworkCache: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -55,11 +56,12 @@ data class BackupOptions(
         // Chimanew -->
         customCovers,
         customBanners,
+        artworkCache,
         // Chimanew <--
     )
 
     fun canCreate() =
-        libraryEntries || animeEntries || categories || appSettings || extensionStores || sourceSettings || savedSearchesFeeds || novels || sourceNovelLibrary
+        libraryEntries || animeEntries || categories || appSettings || extensionStores || sourceSettings || savedSearchesFeeds || novels || sourceNovelLibrary || artworkCache
 
     companion object {
         val libraryOptions = persistentListOf(
@@ -166,6 +168,11 @@ data class BackupOptions(
                 setter = { options, enabled -> options.copy(privateSettings = enabled) },
                 enabled = { it.appSettings || it.sourceSettings },
             ),
+            Entry(
+                label = MR.strings.artwork_cache,
+                getter = BackupOptions::artworkCache,
+                setter = { options, enabled -> options.copy(artworkCache = enabled) },
+            ),
         )
 
         fun fromBooleanArray(array: BooleanArray) = BackupOptions(
@@ -191,6 +198,7 @@ data class BackupOptions(
             // Chimanew -->
             customCovers = array.getOrElse(15) { true },
             customBanners = array.getOrElse(16) { true },
+            artworkCache = array.getOrElse(17) { true },
             // Chimanew <--
         )
     }

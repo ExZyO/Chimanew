@@ -167,7 +167,7 @@ internal fun resolveSiblingArt(
         it.isNotBlank() &&
             !it.equals("NONE", ignoreCase = true) &&
             !it.equals("COVER", ignoreCase = true) &&
-            (lookupTitle.isBlank() || ArtworkWaterfallRepository.isCustomBannerValidForEntry(it, lookupTitle))
+            (lookupTitle.isBlank() || waterfallRepo.isCustomBannerMatchedToEntry(it, lookupTitle, entry.mediaType))
     }
 
     val effectiveCoverModel: Any? = when {

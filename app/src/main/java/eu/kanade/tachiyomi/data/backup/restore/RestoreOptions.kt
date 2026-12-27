@@ -20,6 +20,9 @@ data class RestoreOptions(
     val history: Boolean = true,
     // Chimahon <--
     val animeEntries: Boolean = true,
+    // Chimanew -->
+    val artworkCache: Boolean = true,
+    // Chimanew <--
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -36,6 +39,9 @@ data class RestoreOptions(
         sourceNovelLibrary,
         // Chimahon <--
         animeEntries,
+        // Chimanew -->
+        artworkCache,
+        // Chimanew <--
     )
 
     fun canRestore() =
@@ -47,7 +53,8 @@ data class RestoreOptions(
             savedSearchesFeeds /* SY <-- */ ||
             novels ||
             sourceNovelLibrary ||
-            animeEntries
+            animeEntries ||
+            artworkCache
 
     companion object {
         val options = persistentListOf(
@@ -102,6 +109,13 @@ data class RestoreOptions(
                 setter = { options, enabled -> options.copy(sourceNovelLibrary = enabled) },
             ),
             // Chimahon <--
+            // Chimanew -->
+            Entry(
+                label = MR.strings.artwork_cache,
+                getter = RestoreOptions::artworkCache,
+                setter = { options, enabled -> options.copy(artworkCache = enabled) },
+            ),
+            // Chimanew <--
         )
 
         fun fromBooleanArray(array: BooleanArray) = RestoreOptions(
@@ -118,6 +132,9 @@ data class RestoreOptions(
             sourceNovelLibrary = array.getOrElse(7) { true },
             // Chimahon <--
             animeEntries = array.getOrElse(8) { true },
+            // Chimanew -->
+            artworkCache = array.getOrElse(9) { true },
+            // Chimanew <--
         )
     }
 

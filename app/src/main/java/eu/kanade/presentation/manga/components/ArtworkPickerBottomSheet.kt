@@ -602,7 +602,13 @@ fun ArtworkPickerBottomSheet(
                                         excludedBannersPref.set(current)
                                         context.toast("Banner enabled")
                                     } else {
+                                        val previousBanner = currentCustomBanner
                                         customBannerPref.set("NONE")
+                                        eu.kanade.tachiyomi.ui.home.chimanew.data.ChimanewArtworkCleanup.evictReplacedArtwork(
+                                            context = context,
+                                            oldUrl = previousBanner,
+                                            preserveUrls = setOfNotNull(currentCustomHeroBanner, manga.ogThumbnailUrl),
+                                        )
                                         context.toast("Banner disabled for this entry")
                                     }
                                     context.imageLoader.memoryCache?.clear()
