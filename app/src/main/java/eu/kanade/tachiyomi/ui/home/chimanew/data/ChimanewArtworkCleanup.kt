@@ -228,7 +228,7 @@ object ChimanewArtworkCleanup {
         try {
             val customBannersDir = appContext.filesDir.resolve("custom_banners")
             if (customBannersDir.isDirectory) {
-                val allPrefs = runCatching { Injekt.get<PreferenceStore>().getAll() }.getOrDefault(emptyMap())
+                val allPrefs: Map<String, *> = runCatching { Injekt.get<PreferenceStore>().getAll() }.getOrDefault(emptyMap<String, Any?>())
                 val referencedFiles = allPrefs.entries
                     .filter { (k, _) -> CUSTOM_BANNER_PREF_PREFIXES.any { k.startsWith(it) } }
                     .mapNotNull { (_, v) -> (v as? String)?.let { resolveOwnedCustomBannerFile(customBannersDir, it) } }
