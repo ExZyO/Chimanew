@@ -69,10 +69,11 @@ object ChimanewArtworkCleanup {
             variants.add("$base.512.jpg")
             variants.add("$base.256.jpg")
         } else if (trimmed.contains("media.kitsu.", ignoreCase = true)) {
-            if (trimmed.contains("/original/")) {
-                variants.add(trimmed.replace("/original/", "/large/"))
-            } else if (trimmed.contains("/large/")) {
-                variants.add(trimmed.replace("/large/", "/original/"))
+            when {
+                trimmed.contains("/original/") -> variants.add(trimmed.replace("/original/", "/large/"))
+                trimmed.contains("/large/") -> variants.add(trimmed.replace("/large/", "/original/"))
+                trimmed.contains("/original.") -> variants.add(trimmed.replace("/original.", "/large."))
+                trimmed.contains("/large.") -> variants.add(trimmed.replace("/large.", "/original."))
             }
         }
         return variants

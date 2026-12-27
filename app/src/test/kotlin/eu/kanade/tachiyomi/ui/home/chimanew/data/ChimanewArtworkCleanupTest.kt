@@ -96,5 +96,10 @@ class ChimanewArtworkCleanupTest {
         )
         assertTrue("https://media.kitsu.io/manga/poster_images/1/original.jpg" in kitsuVariants)
         assertTrue("https://media.kitsu.io/manga/poster_images/1/large.jpg" in kitsuVariants)
+
+        val kitsuSlashVariants = ChimanewArtworkCleanup.expandEvictionUrls(
+            "https://media.kitsu.app/manga/cover_images/38/large/banner.jpg",
+        )
+        assertTrue("https://media.kitsu.app/manga/cover_images/38/original/banner.jpg" in kitsuSlashVariants)
     }
 }
