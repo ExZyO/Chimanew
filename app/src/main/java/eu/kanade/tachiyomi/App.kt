@@ -254,17 +254,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         initializeMigrator()
         
         // Chimahon -->
-        // Public local-novels root (manga <base>/local/ mirror); readers resolve it.
-        BookStorage.localBooksRoot = LocalNovelFiles.publicRoot(this)
-        val dictionariesDir = File(getExternalFilesDir(null), "dictionaries")
+        // Public local-novels root (manga <base>/local/ mirror) & migrations off the main thread.
         scope.launch(Dispatchers.IO) {
+            BookStorage.localBooksRoot = LocalNovelFiles.publicRoot(this@App)
+            val dictionariesDir = File(getExternalFilesDir(null), "dictionaries")
             chimahon.novel.data.NovelMigration.migrateOldBooks(this@App)
             chimahon.DictionaryRepository.migrateFlatDictionaries(dictionariesDir)
-        }
-        // One-time, off the main thread: record the kinds of entries each dictionary serves and drop
-        // the duplicate folder copies older builds made. Guard with marker check before touching
-        // DictionaryRepository / HoshiDicts so libdictionary_core.so is not eagerly loaded on cold start.
-        scope.launch(Dispatchers.IO) {
+            // One-time, off the main thread: record the kinds of entries each dictionary serves and drop
+            // the duplicate folder copies older builds made. Guard with marker check before touching
+            // DictionaryRepository / HoshiDicts so libdictionary_core.so is not eagerly loaded on cold start.
             if (dictionariesDir.isDirectory && !File(dictionariesDir, chimahon.dictionary.DICTIONARY_TYPES_MARKER).exists()) {
                 chimahon.DictionaryRepository.ensureDictionaryTypes(dictionariesDir)
             }

@@ -78,8 +78,8 @@ android {
         // EaZy Nuvio+ / Chimanew
         applicationId = "app.chimanew"
 
-        versionCode = releaseVersionCode ?: 20700
-        versionName = releaseVersionName ?: "2.7.0"
+        versionCode = releaseVersionCode ?: 20701
+        versionName = releaseVersionName ?: "2.7.1"
         // KMK <--
 
         // EaZy Nuvio+ / Chimanew: Dynamically extract client ID prefix for Google OAuth callback

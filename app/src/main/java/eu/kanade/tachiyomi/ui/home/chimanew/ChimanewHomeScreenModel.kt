@@ -281,7 +281,7 @@ class ChimanewHomeScreenModel(
         screenModelScope.launchIO {
             mutableState.update { it.copy(isRefreshing = true) }
             persistentHeroIdsByMedia.remove(mutableState.value.activeMedia)
-            discoveryRepository.invalidateCache()
+            discoveryRepository.refreshInBackgroundIfStale(forceRefresh = true)
             triggerRefresh()
             delay(800L)
             mutableState.update { it.copy(isRefreshing = false) }
@@ -649,6 +649,8 @@ class ChimanewHomeScreenModel(
     }
 
     init {
+        // Trigger non-blocking background refresh for trending discovery shelves without ever stalling Frame 1
+        discoveryRepository.refreshInBackgroundIfStale()
         screenModelScope.launchIO {
             bannerUpdateEvent.collect { event ->
                 updateItemBannerInPlace(event.id, event.bannerUrl, event.mediaType)
@@ -713,6 +715,7 @@ class ChimanewHomeScreenModel(
 
         combine(
             dataFlow,
+            discoveryRepository.discoveryState,
             preferences.showHeroCarousel().changes(),
             preferences.heroSource().changes(),
             preferences.heroStyle().changes(),
@@ -726,17 +729,18 @@ class ChimanewHomeScreenModel(
             preferences.shelfTapAction().changes(),
         ) { args ->
             val data = args[0] as MangaData
-            val showHero = args[1] as Boolean
-            val heroSource = args[2] as Int
-            val heroStyle = args[3] as Int
-            val heroArtworkSources = args[4] as Set<String>
-            val heroCategories = args[5] as Set<String>
-            val heroTrackerStatuses = args[6] as Set<String>
-            val homeShelfOrder = args[7] as String
-            val showProgressBars = args[8] as Boolean
-            val showUnreadBadges = args[9] as Boolean
-            val continueReadingTapAction = args[10] as Int
-            val shelfTapAction = args[11] as Int
+            val discovery = args[1] as eu.kanade.tachiyomi.ui.home.chimanew.data.DiscoverySnapshot
+            val showHero = args[2] as Boolean
+            val heroSource = args[3] as Int
+            val heroStyle = args[4] as Int
+            val heroArtworkSources = args[5] as Set<String>
+            val heroCategories = args[6] as Set<String>
+            val heroTrackerStatuses = args[7] as Set<String>
+            val homeShelfOrder = args[8] as String
+            val showProgressBars = args[9] as Boolean
+            val showUnreadBadges = args[10] as Boolean
+            val continueReadingTapAction = args[11] as Int
+            val shelfTapAction = args[12] as Int
 
             val distinctHistory = data.historyList.distinctBy { it.mangaId }
             val tracksByManga = data.tracks.groupBy { it.mangaId }
@@ -853,9 +857,9 @@ class ChimanewHomeScreenModel(
                 }
             }
 
-            // Discovery Manga and Manhwa
-            val trendingMangaRaw = discoveryRepository.getTrendingManga()
-            val trendingManhwaRaw = discoveryRepository.getTrendingManhwa()
+            // Discovery Manga and Manhwa (instant snapshot; background refresh updates discoveryState)
+            val trendingMangaRaw = discovery.trendingManga
+            val trendingManhwaRaw = discovery.trendingManhwa
 
             val trendingMangaItems = trendingMangaRaw.map { d ->
                 val matched = data.libraryList.firstOrNull { it.manga.title.equals(d.title, ignoreCase = true) }
@@ -1046,6 +1050,7 @@ class ChimanewHomeScreenModel(
 
         combine(
             dataFlow,
+            discoveryRepository.discoveryState,
             preferences.showHeroCarouselAnime().changes(),
             preferences.heroSourceAnime().changes(),
             preferences.heroStyleAnime().changes(),
@@ -1059,17 +1064,18 @@ class ChimanewHomeScreenModel(
             preferences.shelfTapAction().changes(),
         ) { args ->
             val data = args[0] as AnimeData
-            val showHero = args[1] as Boolean
-            val heroSource = args[2] as Int
-            val heroStyle = args[3] as Int
-            val heroArtworkSources = args[4] as Set<String>
-            val heroCategories = args[5] as Set<String>
-            val heroTrackerStatuses = args[6] as Set<String>
-            val homeShelfOrder = args[7] as String
-            val showProgressBars = args[8] as Boolean
-            val showUnreadBadges = args[9] as Boolean
-            val continueReadingTapAction = args[10] as Int
-            val shelfTapAction = args[11] as Int
+            val discovery = args[1] as eu.kanade.tachiyomi.ui.home.chimanew.data.DiscoverySnapshot
+            val showHero = args[2] as Boolean
+            val heroSource = args[3] as Int
+            val heroStyle = args[4] as Int
+            val heroArtworkSources = args[5] as Set<String>
+            val heroCategories = args[6] as Set<String>
+            val heroTrackerStatuses = args[7] as Set<String>
+            val homeShelfOrder = args[8] as String
+            val showProgressBars = args[9] as Boolean
+            val showUnreadBadges = args[10] as Boolean
+            val continueReadingTapAction = args[11] as Int
+            val shelfTapAction = args[12] as Int
 
             val distinctHistory = data.historyList.distinctBy { it.animeId }
             val tracksByAnime = data.tracks.groupBy { it.animeId }
@@ -1179,8 +1185,8 @@ class ChimanewHomeScreenModel(
                 }
             }
 
-            // Discovery Anime
-            val trendingAnimeRaw = discoveryRepository.getTrendingAnime()
+            // Discovery Anime (instant snapshot; background refresh updates discoveryState)
+            val trendingAnimeRaw = discovery.trendingAnime
             val trendingAnimeItems = trendingAnimeRaw.map { d ->
                 val matched = data.libraryList.firstOrNull { it.anime.title.equals(d.title, ignoreCase = true) }
                 d.toHomeMangaItem(matched?.anime?.id, MEDIA_TYPE_ANIME)
@@ -1359,6 +1365,7 @@ class ChimanewHomeScreenModel(
 
         combine(
             dataFlow,
+            discoveryRepository.discoveryState,
             preferences.showHeroCarouselNovel().changes(),
             preferences.heroSourceNovel().changes(),
             preferences.heroStyleNovel().changes(),
@@ -1371,16 +1378,17 @@ class ChimanewHomeScreenModel(
             preferences.shelfTapAction().changes(),
         ) { args ->
             val data = args[0] as NovelData
-            val showHero = args[1] as Boolean
-            val heroSource = args[2] as Int
-            val heroStyle = args[3] as Int
-            val heroArtworkSources = args[4] as Set<String>
-            val heroCategories = args[5] as Set<String>
-            val homeShelfOrder = args[6] as String
-            val showProgressBars = args[7] as Boolean
-            val showUnreadBadges = args[8] as Boolean
-            val continueReadingTapAction = args[9] as Int
-            val shelfTapAction = args[10] as Int
+            val discovery = args[1] as eu.kanade.tachiyomi.ui.home.chimanew.data.DiscoverySnapshot
+            val showHero = args[2] as Boolean
+            val heroSource = args[3] as Int
+            val heroStyle = args[4] as Int
+            val heroArtworkSources = args[5] as Set<String>
+            val heroCategories = args[6] as Set<String>
+            val homeShelfOrder = args[7] as String
+            val showProgressBars = args[8] as Boolean
+            val showUnreadBadges = args[9] as Boolean
+            val continueReadingTapAction = args[10] as Int
+            val shelfTapAction = args[11] as Int
 
             val distinctHistory = data.historyList.distinctBy { it.novelId }
             val favoritesByNovelId = data.favoritesList.associateBy { it.id }
@@ -1447,8 +1455,8 @@ class ChimanewHomeScreenModel(
                 )
             }
 
-            // Discovery Novels
-            val trendingNovelsRaw = discoveryRepository.getTrendingNovels()
+            // Discovery Novels (instant snapshot; background refresh updates discoveryState)
+            val trendingNovelsRaw = discovery.trendingNovels
             val trendingNovelsItems = trendingNovelsRaw.map { d ->
                 val matched = data.favoritesList.firstOrNull { it.title.equals(d.title, ignoreCase = true) }
                 d.toHomeMangaItem(matched?.id, MEDIA_TYPE_NOVEL)

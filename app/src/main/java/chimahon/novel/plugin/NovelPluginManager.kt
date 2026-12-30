@@ -3,14 +3,20 @@ package chimahon.novel.plugin
 import android.content.Context
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.sourcenovel.NovelsPageSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -40,10 +46,19 @@ class NovelPluginManager(
 ) {
     private val mutex = Mutex()
     private val jsonCodec = Json { ignoreUnknownKeys = true }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val pluginsDir = java.io.File(context.filesDir, "novel-plugins").apply { mkdirs() }
-    private val registryFile = java.io.File(pluginsDir, "registry.json")
-    private val indexCacheDir = java.io.File(pluginsDir, "index-cache").apply { mkdirs() }
+    private val pluginsDir by lazy { java.io.File(context.filesDir, "novel-plugins").apply { mkdirs() } }
+    private val registryFile by lazy { java.io.File(pluginsDir, "registry.json") }
+    private val indexCacheDir by lazy { java.io.File(pluginsDir, "index-cache").apply { mkdirs() } }
+
+    private val fastClient: okhttp3.OkHttpClient by lazy {
+        Injekt.get<NetworkHelper>().client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun loadInstalledRegistry(): List<InstalledNovelPlugin> {
         if (!registryFile.exists()) return emptyList()
@@ -152,25 +167,46 @@ class NovelPluginManager(
     private val _catalog = MutableStateFlow(
         NovelPluginCatalog(
             repositories = emptyList(),
-            installed = loadInstalledRegistry(),
-            available = loadAllCachedAvailable(),
+            installed = emptyList(),
+            available = emptyList(),
             sources = emptyList(),
         ),
     )
     val catalog: StateFlow<NovelPluginCatalog> = _catalog.asStateFlow()
 
-    suspend fun refresh(): NovelPluginCatalog = mutex.withLock { refreshInternal() }
+    init {
+        ioScope.launch {
+            val installed = loadInstalledRegistry()
+            val available = loadAllCachedAvailable()
+            if (installed.isNotEmpty() || available.isNotEmpty()) {
+                _catalog.value = _catalog.value.copy(
+                    installed = _catalog.value.installed.ifEmpty { installed },
+                    available = _catalog.value.available.ifEmpty { available },
+                )
+            }
+        }
+    }
+
+    suspend fun refresh(): NovelPluginCatalog = withContext(Dispatchers.IO) {
+        mutex.withLock { refreshInternal() }
+    }
 
     private suspend fun refreshInternal(): NovelPluginCatalog {
+        if (_catalog.value.installed.isEmpty()) {
+            val diskInstalled = loadInstalledRegistry()
+            if (diskInstalled.isNotEmpty()) {
+                _catalog.value = _catalog.value.copy(installed = diskInstalled)
+            }
+        }
         reconcileInstalledWithDb()
         val dbRepos = novelExtensionRepoRepository.getAll()
         val pluginRepos = dbRepos.map { NovelPluginRepository(it.name, it.baseUrl, enabled = true) }
         val allDescriptors = mutableListOf<NovelPluginDescriptor>()
 
-        val client = Injekt.get<NetworkHelper>().client
+        val client = fastClient
         supervisorScope {
             pluginRepos.map { repo ->
-                async { fetchRepoDescriptors(repo, client) }
+                async(Dispatchers.IO) { fetchRepoDescriptors(repo, client) }
             }.awaitAll()
         }.flatten().let { allDescriptors.addAll(it) }
 
@@ -231,16 +267,17 @@ class NovelPluginManager(
                         .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36")
                         .build()
-                    val response = client.newCall(request).execute()
-                    if (!response.isSuccessful) continue
-                    if (response.body.contentLength() > MAX_REPOSITORY_BYTES) continue
-                    val b = response.body.string()
-                    if (b.length > MAX_REPOSITORY_BYTES) continue
-                    if (!b.isNullOrBlank()) {
-                        body = b
-                        successfulUrl = url
-                        break
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use
+                        if (response.body.contentLength() > MAX_REPOSITORY_BYTES) return@use
+                        val b = response.body.string()
+                        if (b.length > MAX_REPOSITORY_BYTES) return@use
+                        if (b.isNotBlank()) {
+                            body = b
+                            successfulUrl = url
+                        }
                     }
+                    if (!body.isNullOrBlank()) break
                 } catch (_: Exception) {
                     continue
                 }
@@ -323,47 +360,52 @@ class NovelPluginManager(
         refresh()
     }
 
-    suspend fun install(pluginId: String) = mutex.withLock {
-        val desc = _catalog.value.available.find { it.id == pluginId } ?: return@withLock
-        if (desc.codeUrl.isNotBlank()) {
-            try {
-                val client = Injekt.get<NetworkHelper>().client
-                val req = okhttp3.Request.Builder().url(desc.codeUrl)
-                    .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36")
-                    .build()
-                val resp = client.newCall(req).execute()
-                if (!resp.isSuccessful) return@withLock
-                if (resp.body.contentLength() > MAX_PLUGIN_BYTES) return@withLock
-                val code = resp.body.string()
-                if (code.isBlank() || code.length > MAX_PLUGIN_BYTES) return@withLock
-                if (desc.sha256.isNotBlank() && sha256Hex(code) != desc.sha256) {
-                    logcat(LogPriority.WARN) { "Checksum mismatch for novel plugin $pluginId, refusing install" }
+    suspend fun install(pluginId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val desc = _catalog.value.available.find { it.id == pluginId } ?: return@withLock
+            if (desc.codeUrl.isNotBlank()) {
+                try {
+                    val client = fastClient
+                    val req = okhttp3.Request.Builder().url(desc.codeUrl)
+                        .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36")
+                        .build()
+                    val code = client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        if (resp.body.contentLength() > MAX_PLUGIN_BYTES) return@use null
+                        resp.body.string()
+                    } ?: return@withLock
+                    if (code.isBlank() || code.length > MAX_PLUGIN_BYTES) return@withLock
+                    if (desc.sha256.isNotBlank() && sha256Hex(code) != desc.sha256) {
+                        logcat(LogPriority.WARN) { "Checksum mismatch for novel plugin $pluginId, refusing install" }
+                        return@withLock
+                    }
+                    java.io.File(pluginsDir, "${desc.id}.js").writeText(code)
+                } catch (_: Exception) {
                     return@withLock
                 }
-                java.io.File(pluginsDir, "${desc.id}.js").writeText(code)
-            } catch (_: Exception) {
-                return@withLock
             }
+            val currentInstalled = _catalog.value.installed.toMutableList()
+            val entry = InstalledNovelPlugin(desc, desc.codeUrl)
+            val existingIndex = currentInstalled.indexOfFirst { it.descriptor.id == pluginId }
+            if (existingIndex >= 0) {
+                currentInstalled[existingIndex] = entry
+            } else {
+                currentInstalled.add(entry)
+            }
+            _catalog.value = _catalog.value.copy(installed = currentInstalled)
+            persistInstalledRegistry(currentInstalled)
         }
-        val currentInstalled = _catalog.value.installed.toMutableList()
-        val entry = InstalledNovelPlugin(desc, desc.codeUrl)
-        val existingIndex = currentInstalled.indexOfFirst { it.descriptor.id == pluginId }
-        if (existingIndex >= 0) {
-            currentInstalled[existingIndex] = entry
-        } else {
-            currentInstalled.add(entry)
-        }
-        _catalog.value = _catalog.value.copy(installed = currentInstalled)
-        persistInstalledRegistry(currentInstalled)
     }
 
-    suspend fun uninstall(pluginId: String) = mutex.withLock {
-        try { java.io.File(pluginsDir, "$pluginId.js").delete() } catch (_: Exception) {}
-        val filtered = _catalog.value.installed.filterNot { it.descriptor.id == pluginId }
-        if (filtered.size != _catalog.value.installed.size) {
-            _catalog.value = _catalog.value.copy(installed = filtered)
-            persistInstalledRegistry(filtered)
+    suspend fun uninstall(pluginId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try { java.io.File(pluginsDir, "$pluginId.js").delete() } catch (_: Exception) {}
+            val filtered = _catalog.value.installed.filterNot { it.descriptor.id == pluginId }
+            if (filtered.size != _catalog.value.installed.size) {
+                _catalog.value = _catalog.value.copy(installed = filtered)
+                persistInstalledRegistry(filtered)
+            }
         }
     }
 

@@ -17,9 +17,9 @@ class AnimeCoverCache(private val context: Context) {
         private const val CUSTOM_COVERS_DIR = "animecovers/custom"
     }
 
-    private val cacheDir = getCacheDir(COVERS_DIR)
+    private val cacheDir by lazy { getCacheDir(COVERS_DIR) }
 
-    private val customCoverCacheDir = getCacheDir(CUSTOM_COVERS_DIR)
+    private val customCoverCacheDir by lazy { getCacheDir(CUSTOM_COVERS_DIR) }
 
     private val customCoverNames = mutableSetOf<String>()
     private val deletedWhileIndexing = mutableSetOf<String>()
@@ -39,9 +39,10 @@ class AnimeCoverCache(private val context: Context) {
     }
 
     fun hasCustomCover(animeId: Long?): Boolean {
-        val file = getCustomCoverFile(animeId)
-        if (!customCoversIndexed) return file.exists()
-        return synchronized(customCoverNames) { file.name in customCoverNames }
+        if (animeId == null) return false
+        val hashedName = DiskUtil.hashKeyForDisk(animeId.toString())
+        if (!customCoversIndexed) return false
+        return synchronized(customCoverNames) { hashedName in customCoverNames }
     }
 
     fun getCoverFile(animeThumbnailUrl: String?): File? {

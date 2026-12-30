@@ -6,19 +6,22 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.jsonMime
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import logcat.LogPriority
@@ -29,6 +32,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 data class DiscoveryItem(
@@ -51,16 +56,47 @@ data class DiscoveryDiskCache(
     val trendingNovels: List<DiscoveryItem> = emptyList(),
 )
 
+data class DiscoverySnapshot(
+    val trendingManga: List<DiscoveryItem> = emptyList(),
+    val trendingManhwa: List<DiscoveryItem> = emptyList(),
+    val trendingAnime: List<DiscoveryItem> = emptyList(),
+    val trendingNovels: List<DiscoveryItem> = emptyList(),
+)
+
 class DiscoveryRepository(
-    private val client: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    rawClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
     private val json: Json = Injekt.get(),
     private val context: Application = Injekt.get(),
 ) {
     companion object {
         private const val API_URL = "https://graphql.anilist.co"
-        private const val CACHE_TTL_MS = 2 * 60 * 60 * 1000L // 2 hours
+        internal const val CACHE_TTL_MS = 2 * 60 * 60 * 1000L // 2 hours
+        internal const val FAILURE_COOLDOWN_MS = 60_000L // 60s backoff on network failure
+
+        internal fun shouldSkipNetworkFetch(
+            nowMs: Long,
+            lastFetchedAtMs: Long,
+            lastFailureAtMs: Long,
+            hasCachedData: Boolean,
+            forceRefresh: Boolean,
+            isAniListRateLimited: Boolean,
+        ): Boolean {
+            if (isAniListRateLimited) return true
+            if (!forceRefresh && hasCachedData && (nowMs - lastFetchedAtMs) < CACHE_TTL_MS) return true
+            if (!forceRefresh && lastFailureAtMs > 0L && (nowMs - lastFailureAtMs) < FAILURE_COOLDOWN_MS) return true
+            return false
+        }
     }
 
+    private val fastClient: OkHttpClient by lazy {
+        rawClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cacheFile by lazy { File(context.filesDir, "chimanew_discovery_cache.json") }
     private val jsonHelper = Json {
         ignoreUnknownKeys = true
@@ -69,10 +105,31 @@ class DiscoveryRepository(
     }
 
     private val memCache = ConcurrentHashMap<String, List<DiscoveryItem>>()
+
+    @Volatile
     private var lastFetchedTime: Long = 0L
 
+    @Volatile
+    private var lastFailureTime: Long = 0L
+
+    private val refreshInFlight = AtomicBoolean(false)
+
+    private val _discoveryState = MutableStateFlow(DiscoverySnapshot())
+    val discoveryState: StateFlow<DiscoverySnapshot> = _discoveryState.asStateFlow()
+
     init {
-        loadFromDisk()
+        scope.launch {
+            loadFromDisk()
+        }
+    }
+
+    private fun publishSnapshot() {
+        _discoveryState.value = DiscoverySnapshot(
+            trendingManga = memCache["manga"].orEmpty(),
+            trendingManhwa = memCache["manhwa"].orEmpty(),
+            trendingAnime = memCache["anime"].orEmpty(),
+            trendingNovels = memCache["novels"].orEmpty(),
+        )
     }
 
     private fun loadFromDisk() {
@@ -85,6 +142,7 @@ class DiscoveryRepository(
                 if (disk.trendingManhwa.isNotEmpty()) memCache["manhwa"] = disk.trendingManhwa
                 if (disk.trendingAnime.isNotEmpty()) memCache["anime"] = disk.trendingAnime
                 if (disk.trendingNovels.isNotEmpty()) memCache["novels"] = disk.trendingNovels
+                publishSnapshot()
                 logcat(LogPriority.INFO) {
                     "[DISCOVERY] Loaded from disk: manga=${disk.trendingManga.size}, anime=${disk.trendingAnime.size}, novels=${disk.trendingNovels.size}, age=${(System.currentTimeMillis() - disk.lastFetchedAt) / 60000}m"
                 }
@@ -103,7 +161,12 @@ class DiscoveryRepository(
                 trendingAnime = memCache["anime"] ?: emptyList(),
                 trendingNovels = memCache["novels"] ?: emptyList(),
             )
-            cacheFile.writeText(jsonHelper.encodeToString(disk), Charsets.UTF_8)
+            val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+            tmp.writeText(jsonHelper.encodeToString(disk), Charsets.UTF_8)
+            if (!tmp.renameTo(cacheFile)) {
+                cacheFile.delete()
+                tmp.renameTo(cacheFile)
+            }
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "[DISCOVERY] Failed to persist cache to disk" }
         }
@@ -111,51 +174,73 @@ class DiscoveryRepository(
 
     fun invalidateCache() {
         lastFetchedTime = 0L
+        lastFailureTime = 0L
         memCache.clear()
-        try {
-            if (cacheFile.exists()) cacheFile.delete()
-        } catch (_: Exception) {}
+        publishSnapshot()
+        scope.launch {
+            try {
+                if (cacheFile.exists()) cacheFile.delete()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Non-blocking stale-while-revalidate trigger. Never blocks Home startup or offline rendering.
+     */
+    fun refreshInBackgroundIfStale(forceRefresh: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (shouldSkipNetworkFetch(
+                nowMs = now,
+                lastFetchedAtMs = lastFetchedTime,
+                lastFailureAtMs = lastFailureTime,
+                hasCachedData = memCache.isNotEmpty(),
+                forceRefresh = forceRefresh,
+                isAniListRateLimited = AnilistCoverRepository.isGlobalRateLimited(now),
+            )
+        ) {
+            return
+        }
+        if (!refreshInFlight.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                fetchDiscovery(forceRefresh)
+            } finally {
+                refreshInFlight.set(false)
+            }
+        }
     }
 
     suspend fun getTrendingManga(forceRefresh: Boolean = false): List<DiscoveryItem> {
-        val cached = memCache["manga"]
-        val isFresh = (System.currentTimeMillis() - lastFetchedTime) < CACHE_TTL_MS
-        if (!forceRefresh && isFresh && !cached.isNullOrEmpty()) {
-            return cached
-        }
-        return fetchDiscovery(forceRefresh)["manga"] ?: cached ?: emptyList()
+        refreshInBackgroundIfStale(forceRefresh)
+        return memCache["manga"].orEmpty()
     }
 
     suspend fun getTrendingManhwa(forceRefresh: Boolean = false): List<DiscoveryItem> {
-        val cached = memCache["manhwa"]
-        val isFresh = (System.currentTimeMillis() - lastFetchedTime) < CACHE_TTL_MS
-        if (!forceRefresh && isFresh && !cached.isNullOrEmpty()) {
-            return cached
-        }
-        return fetchDiscovery(forceRefresh)["manhwa"] ?: cached ?: emptyList()
+        refreshInBackgroundIfStale(forceRefresh)
+        return memCache["manhwa"].orEmpty()
     }
 
     suspend fun getTrendingAnime(forceRefresh: Boolean = false): List<DiscoveryItem> {
-        val cached = memCache["anime"]
-        val isFresh = (System.currentTimeMillis() - lastFetchedTime) < CACHE_TTL_MS
-        if (!forceRefresh && isFresh && !cached.isNullOrEmpty()) {
-            return cached
-        }
-        return fetchDiscovery(forceRefresh)["anime"] ?: cached ?: emptyList()
+        refreshInBackgroundIfStale(forceRefresh)
+        return memCache["anime"].orEmpty()
     }
 
     suspend fun getTrendingNovels(forceRefresh: Boolean = false): List<DiscoveryItem> {
-        val cached = memCache["novels"]
-        val isFresh = (System.currentTimeMillis() - lastFetchedTime) < CACHE_TTL_MS
-        if (!forceRefresh && isFresh && !cached.isNullOrEmpty()) {
-            return cached
-        }
-        return fetchDiscovery(forceRefresh)["novels"] ?: cached ?: emptyList()
+        refreshInBackgroundIfStale(forceRefresh)
+        return memCache["novels"].orEmpty()
     }
 
     private suspend fun fetchDiscovery(forceRefresh: Boolean): Map<String, List<DiscoveryItem>> = withContext(Dispatchers.IO) {
-        val isFresh = (System.currentTimeMillis() - lastFetchedTime) < CACHE_TTL_MS
-        if (!forceRefresh && isFresh && memCache.isNotEmpty()) {
+        val now = System.currentTimeMillis()
+        if (shouldSkipNetworkFetch(
+                nowMs = now,
+                lastFetchedAtMs = lastFetchedTime,
+                lastFailureAtMs = lastFailureTime,
+                hasCachedData = memCache.isNotEmpty(),
+                forceRefresh = forceRefresh,
+                isAniListRateLimited = AnilistCoverRepository.isGlobalRateLimited(now),
+            )
+        ) {
             return@withContext memCache
         }
 
@@ -217,8 +302,9 @@ class DiscoveryRepository(
                 API_URL,
                 body = payload.toString().toRequestBody(jsonMime),
             )
-            val response = client.newCall(request).awaitSuccess()
-            val bodyString = response.body.string()
+            val bodyString = fastClient.newCall(request).awaitSuccess().use { response ->
+                response.body.string()
+            }
             val root = json.parseToJsonElement(bodyString) as? JsonObject
             val dataObj = root?.get("data") as? JsonObject
 
@@ -270,13 +356,19 @@ class DiscoveryRepository(
             if (novelList.isNotEmpty()) memCache["novels"] = novelList
 
             lastFetchedTime = System.currentTimeMillis()
+            lastFailureTime = 0L
+            publishSnapshot()
             saveToDisk()
             logcat(LogPriority.INFO) {
                 "[DISCOVERY] Successfully fetched: manga=${mangaList.size}, manhwa=${manhwaList.size}, anime=${animeList.size}, novels=${novelList.size}"
             }
             return@withContext memCache
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "[DISCOVERY] Failed to fetch discovery items" }
+            lastFailureTime = System.currentTimeMillis()
+            if (e.message.orEmpty().contains("429")) {
+                AnilistCoverRepository.markGlobalRateLimited(60_000L)
+            }
+            logcat(LogPriority.WARN, e) { "[DISCOVERY] Failed to fetch discovery items (using cached snapshot)" }
             return@withContext memCache
         }
     }

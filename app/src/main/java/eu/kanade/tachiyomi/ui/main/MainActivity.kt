@@ -667,31 +667,37 @@ class MainActivity : BaseActivity() {
             }
         }
 
-        // Extensions updates
+        // Extensions updates (deferred past cold-start first frame)
         LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(2500L)
             try {
-                ExtensionApi().checkForUpdates(context)
+                withIOContext {
+                    ExtensionApi().checkForUpdates(context)
+                }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
             }
         }
 
-        // Novel plugin updates (JS): same once-a-day throttle as manga
+        // Novel plugin updates (JS): deferred past cold-start and strictly on IO so UI never freezes
         LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(3000L)
             try {
-                val chimanewPreferences = Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences>()
-                if (!chimanewPreferences.enableNovelModule().get()) {
-                    return@LaunchedEffect
+                withIOContext {
+                    val chimanewPreferences = Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences>()
+                    if (!chimanewPreferences.enableNovelModule().get()) {
+                        return@withIOContext
+                    }
+                    val preferences = Injekt.get<SourcePreferences>()
+                    if (Instant.now().toEpochMilli() < preferences.lastNovelExtensionCheck().get() + 1.days.inWholeMilliseconds) {
+                        return@withIOContext
+                    }
+                    val pluginManager = Injekt.get<NovelPluginManager>()
+                    pluginManager.refresh()
+                    val updates = pluginManager.catalog.value.installed.count { pluginManager.hasUpdate(it.descriptor.id) }
+                    preferences.novelExtensionUpdatesCount().set(updates)
+                    preferences.lastNovelExtensionCheck().set(Instant.now().toEpochMilli())
                 }
-                val preferences = Injekt.get<SourcePreferences>()
-                if (Instant.now().toEpochMilli() < preferences.lastNovelExtensionCheck().get() + 1.days.inWholeMilliseconds) {
-                    return@LaunchedEffect
-                }
-                val pluginManager = Injekt.get<NovelPluginManager>()
-                pluginManager.refresh()
-                val updates = pluginManager.catalog.value.installed.count { pluginManager.hasUpdate(it.descriptor.id) }
-                preferences.novelExtensionUpdatesCount().set(updates)
-                preferences.lastNovelExtensionCheck().set(Instant.now().toEpochMilli())
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
             }
