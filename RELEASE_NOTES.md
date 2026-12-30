@@ -1,17 +1,17 @@
-# Chimanew v2.7.1
+# Chimanew v2.7.2
 
 ## What's New (User-Friendly)
 
-### Eliminated Startup Freezes & Infinite Home / Library Loading Stalls
-- **Fixed 18+ second startup freeze across the entire app:** Previously, the once-a-day novel plugin update check ran blocking internet and disk reads directly on the screen-drawing thread at startup, freezing Home, Library, and taps for nearly 19 seconds whenever GitHub was slow or offline. It now runs strictly in the background after the app finishes opening, with fast timeouts so it can never freeze the UI again.
-- **Fixed 65+ second Home loading spinner (instant offline & slow-Wi-Fi startup):** Previously, the Home screen waited for two back-to-back online AniList Trending requests to finish before showing your Hero banner, Continue Reading, or Library shelves — leaving Home stuck on a loading spinner for over a minute whenever the internet was slow or unavailable. Home now renders immediately from your phone's local database and cached trending lists, refreshing trending shelves quietly in the background when online.
-- **Removed extra cold-start main-thread storage stalls:** Moved local novel folder lookup and anime cover cache directory initialization off the startup UI thread for faster, smoother opening straight into Home and Library.
+### Fixed Blocked DNS-over-HTTPS Breaking App Updates, Home, Extensions & Trackers
+- **Automatic fallback to your phone's normal DNS when DNS-over-HTTPS is blocked or unreachable:** Previously, if you had DNS-over-HTTPS enabled (such as Cloudflare) and your Wi-Fi, ISP, or VPN reset or blocked that DNS server, every single request in the app (App Update checks, AniList, GitHub extensions, novel plugins, and artwork) stalled for 20-35 seconds and then failed completely — stopping the app from detecting new updates.
+- DNS-over-HTTPS now uses a fast 5-second timeout and automatically falls back to your phone's system DNS whenever the DoH server is unreachable (with a 2-minute pause before re-checking DoH so subsequent requests load instantly instead of retrying a dead server).
+- Also fixed a broken space in the Mullvad DoH address, trimmed GitHub release-check downloads so update checks finish faster, and moved startup update-job scheduling off the screen-drawing thread.
 
 ---
 
 ## Technical Details
 
-- `NovelPluginManager.kt` & `MainActivity.kt`: Moved `NovelPluginManager.refresh()`, `install()`, `uninstall()`, and constructor disk-cache loading (`pluginsDir`, `registryFile`, `indexCacheDir`) strictly onto `Dispatchers.IO` with a fast-fail OkHttp client (`connect=5s`, `read=8s`, `call=12s`) and proper `.use {}` response closing; deferred `MainActivity`'s startup extension/novel-plugin update checks by `2.5s`/`3.0s` inside `withIOContext`. Eliminates the verified `18,876ms` Davey / `2,242` skipped-frame main-thread freeze.
-- `DiscoveryRepository.kt` & `ChimanewHomeScreenModel.kt`: Converted `DiscoveryRepository` to async IO disk load + `StateFlow<DiscoverySnapshot>` stale-while-revalidate with fast-fail client (`4s/5s/6s`), single-flight `AtomicBoolean` guard, `60s` failure backoff, and `AnilistCoverRepository.isGlobalRateLimited()` check. Updated `buildMangaFlow()`, `buildAnimeFlow()`, and `buildNovelFlow()` to combine `discoveryRepository.discoveryState` without awaiting network calls, eliminating the `65s+` (`35.2s + 30.1s`) Home loading stall.
-- `App.kt` & `AnimeCoverCache.kt`: Moved `LocalNovelFiles.publicRoot(this@App)` inside the existing `Dispatchers.IO` startup coroutine and changed `AnimeCoverCache.cacheDir` / `customCoverCacheDir` to `by lazy` with non-blocking `hasCustomCover` pre-index guard.
-- `DiscoveryStaleWhileRevalidateTest.kt`: Added JUnit 5 unit tests covering TTL freshness, failure backoff, force-refresh, and global AniList rate-limit gating.
+- `DohProviders.kt`: Added `ResilientDohDns` wrapping every DoH provider with a fast-fail DoH client (`connect=4s`, `read=4s`, `call=5s`), immediate `Dns.SYSTEM` fallback on DoH failure, and a 2-minute circuit breaker after 2 consecutive DoH failures; fixed leading space in `dohMullvad()` URL.
+- `ReleaseServiceImpl.kt`: Scoped GitHub release check to `/releases?per_page=10` for smaller, faster payloads.
+- `MainActivity.kt`: Moved `AppUpdateJob.setupTask(context)` inside `withContext(Dispatchers.IO)` to eliminate startup main-thread StrictMode disk reads.
+- `ResilientDohDnsTest.kt`: Added JUnit 5 tests verifying immediate fallback to `Dns.SYSTEM`, cooldown tripping after 2 failures, zero primary calls during cooldown, and automatic recovery after cooldown expires.

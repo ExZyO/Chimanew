@@ -649,7 +649,9 @@ class MainActivity : BaseActivity() {
             if (updaterEnabled) {
                 try {
                     // KMK -->
-                    AppUpdateJob.setupTask(context)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        AppUpdateJob.setupTask(context)
+                    }
                     // KMK <--
                     val result = AppUpdateChecker().checkForUpdate(context, forceCheck = true)
                     if (result is GetApplicationRelease.Result.NewUpdate) {
