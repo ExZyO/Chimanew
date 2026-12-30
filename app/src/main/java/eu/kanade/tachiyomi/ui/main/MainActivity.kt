@@ -671,7 +671,7 @@ class MainActivity : BaseActivity() {
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(2500L)
             try {
-                withIOContext {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     ExtensionApi().checkForUpdates(context)
                 }
             } catch (e: Exception) {
@@ -683,14 +683,14 @@ class MainActivity : BaseActivity() {
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(3000L)
             try {
-                withIOContext {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val chimanewPreferences = Injekt.get<eu.kanade.tachiyomi.ui.home.chimanew.ChimanewPreferences>()
                     if (!chimanewPreferences.enableNovelModule().get()) {
-                        return@withIOContext
+                        return@withContext
                     }
                     val preferences = Injekt.get<SourcePreferences>()
                     if (Instant.now().toEpochMilli() < preferences.lastNovelExtensionCheck().get() + 1.days.inWholeMilliseconds) {
-                        return@withIOContext
+                        return@withContext
                     }
                     val pluginManager = Injekt.get<NovelPluginManager>()
                     pluginManager.refresh()
