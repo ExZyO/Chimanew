@@ -68,6 +68,11 @@ class OmniTrackBridgeProvider : ContentProvider() {
                         .mapNotNull { categoryNamesById[it] }
                         .distinct()
                         .joinToString("|")
+                    val genreNames = manga.genre.orEmpty()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .joinToString("|")
 
                     val tracks = tracksByMangaId[manga.id].orEmpty()
                     fun remoteIdFor(trackerId: Long): String =
@@ -93,6 +98,7 @@ class OmniTrackBridgeProvider : ContentProvider() {
                             remoteIdFor(TrackerManager.KITSU),
                             remoteIdFor(TrackerManager.SIMKL),
                             remoteIdFor(TrackerManager.COMICK),
+                            genreNames,
                         ),
                     )
                 }
@@ -126,6 +132,7 @@ class OmniTrackBridgeProvider : ContentProvider() {
             "kitsu_id",
             "simkl_id",
             "comick_id",
+            "genres",
         )
     }
 }
